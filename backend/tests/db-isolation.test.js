@@ -33,12 +33,17 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     const a = await create();
     const first = await createBaby('A1');
     const second = await createBaby('A2');
+    await rows('update baby_record.babies set profile=profile || $2::jsonb where id=$1',[first,{avatar:'bunny'}]);
+    const readAvatar = id => rows("select profile->>'avatar' as avatar from baby_record.babies where id=$1",[id]);
+    assert.deepEqual(await readAvatar(first),[{avatar:'bunny'}]);
+    assert.deepEqual(await readAvatar(second),[{avatar:null}]);
     await insertRecord(first,'one');
     await insertRecord(second,'one');
     await rows(`insert into baby_record.chat_turns(baby_id,thread_id,id,question,answer,record_id)
       values ($1,$2,$3,'睡了','已记录','one')`,[first,randomUUID(),randomUUID()]);
     const b = await create();
     await createBaby('B1');
+    assert.deepEqual(await readAvatar(first),[]);
     assert.deepEqual(await rows('select id from baby_record.accounts'),[{id:b.account}]);
     assert.deepEqual(await rows('select * from baby_record.records'),[]);
     assert.deepEqual(await rows('select * from baby_record.chat_turns'),[]);

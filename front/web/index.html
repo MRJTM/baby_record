@@ -38,6 +38,61 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 3h6l1 4H8l1-4Zm-3 4 1 14h10l1-14M10 11v6m4-6v6"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="i-album" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 18 4-4 3 3 6-6 4 4"/></symbol>
+    <g id="rosy-eyes" fill="#513837">
+      <ellipse cx="23" cy="36" rx="2.1" ry="2.8"/><ellipse cx="41" cy="36" rx="2.1" ry="2.8"/>
+      <g fill="#ff9394" opacity=".72"><ellipse cx="18" cy="42" rx="4" ry="2.6"/><ellipse cx="46" cy="42" rx="4" ry="2.6"/></g>
+    </g>
+    <g id="cub-face">
+      <use href="#rosy-eyes"/>
+      <path fill="#67403a" d="M29 39q3-2 6 0-3 7-6 0"/>
+      <path d="M32 41q0 5-4 2m4-2q0 5 4 2" fill="none" stroke="#67403a" stroke-width="1.5"/>
+    </g>
+    <symbol id="baby-bunny" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#ffd8e4"/>
+      <g fill="#fffdfa">
+        <ellipse cx="21" cy="20" rx="7" ry="15" transform="rotate(-14 21 20)"/>
+        <ellipse cx="43" cy="20" rx="7" ry="15" transform="rotate(14 43 20)"/>
+      </g>
+      <path d="m18 13 3 11m25-11-3 11" stroke="#ffabbf" stroke-width="5"/>
+      <ellipse cx="32" cy="38" rx="23" ry="18" fill="#fffdfa"/>
+      <use href="#cub-face"/>
+    </symbol>
+    <symbol id="baby-bear" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#ffeac6"/>
+      <g fill="#a35b39" stroke="#d68b55" stroke-width="5"><circle cx="15" cy="20" r="7"/><circle cx="49" cy="20" r="7"/></g>
+      <ellipse cx="32" cy="35" rx="23" ry="21" fill="#dc965d"/>
+      <ellipse cx="32" cy="42" rx="9" ry="7" fill="#ffefd9"/><use href="#cub-face"/>
+    </symbol>
+    <symbol id="baby-chick" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#fff5c7"/>
+      <path fill="#ffbb30" d="M32 23Q14 6 27 8q4 0 6 7 7-13 11-5 2 5-12 13"/>
+      <ellipse cx="32" cy="36" rx="24" ry="21" fill="#ffda4a"/>
+      <use href="#rosy-eyes" y="-3"/><ellipse cx="32" cy="39" rx="6" ry="4" fill="#f78732"/>
+      <path stroke="#d46322" stroke-width="1.3" d="M28 39h8"/>
+    </symbol>
+    <symbol id="baby-cat" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#d8f3e4"/>
+      <path fill="#fffaf1" d="M9 36 11 13q1-4 5-2l11 8h10l11-8q4-2 5 2l2 23c4 27-50 27-46 0"/>
+      <path fill="#fbad64" d="M9 32 11 13q1-4 5-2l11 8 5-1Q26 33 9 32M36 19l12-8q4-2 5 2l2 19q-13-1-19-13"/>
+      <use href="#cub-face"/>
+      <path stroke="#8c6656" stroke-width="1.4" d="m14 39-8-2m8 6-7 2m43-6 8-2m-8 6 7 2"/>
+    </symbol>
+    <symbol id="baby-panda" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#d8edff"/>
+      <g fill="#494453"><circle cx="16" cy="18" r="9"/><circle cx="48" cy="18" r="9"/></g>
+      <ellipse cx="32" cy="35" rx="24" ry="21" fill="#fff"/>
+      <g fill="#494453"><ellipse cx="21" cy="35" rx="6" ry="8" transform="rotate(28 21 35)"/><ellipse cx="43" cy="35" rx="6" ry="8" transform="rotate(-28 43 35)"/></g>
+      <use href="#cub-face"/><g fill="white"><circle cx="23" cy="34" r="1.8"/><circle cx="41" cy="34" r="1.8"/></g>
+    </symbol>
+    <symbol id="baby-koala" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#eee6ff"/>
+      <g fill="#ffcfda" stroke="#a29acb" stroke-width="4"><circle cx="12" cy="25" r="9"/><circle cx="52" cy="25" r="9"/></g>
+      <ellipse cx="32" cy="35" rx="20" ry="21" fill="#b4adde"/>
+      <use href="#rosy-eyes" y="-2"/><ellipse cx="32" cy="38" rx="4.5" ry="6" fill="#534762"/>
+      <path d="M29 47q3 3 6 0" fill="none" stroke="#534762"/>
+    </symbol>
   </svg>
 
   <main id="gate" class="gate">
@@ -62,6 +117,22 @@
         <h1 id="profile-title">认识一下宝宝</h1>
         <p id="profile-subtitle">为宝宝建一份专属的成长记录。</p>
         <form id="profile-form" class="entry">
+          <div class="avatar-picker" role="group" aria-label="宝宝头像">
+            <div class="avatar-row">
+              <button type="button" id="avatar-preview" class="baby-icon" aria-label="选择头像照片"></button>
+              <div class="avatar-options">
+                <div class="avatar-heading">宝宝头像<button type="button" id="avatar-reset">用名字</button></div>
+                <div class="avatar-sources">
+                  <button type="button" id="choose-photo"><svg aria-hidden="true"><use href="#i-album"/></svg>从相册选</button>
+                  <button type="button" id="take-photo"><svg aria-hidden="true"><use href="#i-camera"/></svg>拍照</button>
+                </div>
+              </div>
+            </div>
+            <div id="avatar-presets" role="group" aria-label="选择动物头像"></div>
+            <input class="hidden" type="file" accept="image/*" id="avatar-album" aria-label="相册照片">
+            <input class="hidden" type="file" accept="image/*" capture="environment" id="avatar-camera" aria-label="拍照">
+            <p id="avatar-status" role="status"></p>
+          </div>
           <label>宝宝的名字<input id="baby-name" maxlength="30" autocomplete="off" placeholder="小名也可以" required></label>
           <label>出生日期<input id="birthday" type="date" required></label>
           <label>性别<select id="gender"><option value="">暂不填写</option><option>女</option><option>男</option></select></label>
@@ -83,6 +154,19 @@
       </section>
     </div>
   </main>
+  <dialog class="record-dialog" id="avatar-crop" aria-labelledby="crop-title">
+    <div class="sheet">
+      <header class="dialog-header"><h2 id="crop-title">调整头像</h2><button class="icon-button" data-close aria-label="取消"><svg><use href="#i-close"/></svg></button></header>
+      <canvas id="crop-photo" width="384" height="384" tabindex="0" aria-label="拖动照片或用方向键调整位置"></canvas>
+      <p>拖动照片调整位置，滑动下方滑块缩放</p>
+      <div class="crop-scale"><span>−</span><input id="crop-zoom" type="range" aria-label="照片缩放" min="1" max="4" step="0.01" value="1"><span>＋</span></div>
+      <p class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="button secondary" data-close>取消</button>
+        <button class="button primary" id="crop-apply">使用头像</button>
+      </div>
+    </div>
+  </dialog>
   <dialog class="record-dialog" id="account">
     <div class="sheet">
       <header class="dialog-header"><div><span class="section-kicker" id="account-name"></span><h2>我的宝宝</h2></div><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>

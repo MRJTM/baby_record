@@ -144,11 +144,146 @@ function authMode(register) {
   $('#password').autocomplete = register ? 'new-password' : 'current-password';
   $('#auth-form .error').textContent = '';
 }
+const avatars = new Map([
+  ['bunny','小兔'], ['bear','小熊'], ['chick','小鸡'],
+  ['cat','小猫'], ['panda','熊猫'], ['koala','考拉'],
+]);
+const isPhoto = value => typeof value === 'string' && value.startsWith('data:image/jpeg;base64,');
+function avatarMarkup(value, name) {
+  if (avatars.has(value)) return `<svg aria-hidden="true"><use href="#baby-${value}"/></svg>`;
+  if (isPhoto(value)) return `<img src="${escapeHtml(value)}" alt="">`;
+  return escapeHtml([...name.trim()][0] || '宝');
+}
+function previewAvatar(value) {
+  state.draftAvatar = value;
+  const preview = $('#avatar-preview');
+  preview.innerHTML = avatarMarkup(value,$('#baby-name').value);
+  preview.setAttribute('aria-label',isPhoto(value) ? '调整头像照片' : '选择头像照片');
+  for (const button of $$('[data-avatar]')) button.setAttribute('aria-pressed',button.dataset.avatar === value);
+  $('#avatar-reset').classList.toggle('hidden',!value);
+  $('#avatar-status').textContent = '';
+}
+function bindAvatar() {
+  $('#avatar-presets').innerHTML = Array.from(avatars,([id,label]) =>
+    `<button type="button" data-avatar="${id}" aria-label="${label}">${avatarMarkup(id)}<span class="picked">${icon('check')}</span></button>`).join('');
+  for (const button of $$('[data-avatar]')) button.onclick = () => previewAvatar(button.dataset.avatar);
+  $('#avatar-reset').onclick = () => previewAvatar(null);
+  $('#baby-name').oninput = () => { if (!state.draftAvatar) previewAvatar(null); };
+
+  const dialog = $('#avatar-crop');
+  const canvas = $('#crop-photo');
+  const ctx = canvas.getContext('2d');
+  const zoom = $('#crop-zoom');
+  const points = new Map();
+  let image, centerX, centerY;
+  // Keep the crop in original image coordinates, including when the device rotates.
+  function draw() {
+    const side = Math.min(image.naturalWidth,image.naturalHeight) / Number(zoom.value);
+    centerX = Math.min(image.naturalWidth-side/2, Math.max(side/2,centerX));
+    centerY = Math.min(image.naturalHeight-side/2, Math.max(side/2,centerY));
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,centerX-side/2,centerY-side/2,side,side,0,0,canvas.width,canvas.height);
+  }
+  function pan(dx,dy) {
+    const ratio = Math.min(image.naturalWidth,image.naturalHeight) / (Number(zoom.value)*canvas.clientWidth);
+    centerX -= dx*ratio;
+    centerY -= dy*ratio;
+    draw();
+  }
+  canvas.onpointerdown = event => {
+    canvas.setPointerCapture(event.pointerId);
+    points.set(event.pointerId,event);
+  };
+  canvas.onpointermove = event => {
+    const previous = points.get(event.pointerId);
+    if (!previous) return;
+    points.set(event.pointerId,event);
+    if (points.size === 2) {
+      const other = [...points.values()].find(p => p.pointerId !== event.pointerId);
+      const distance = p => Math.hypot(p.clientX-other.clientX,p.clientY-other.clientY);
+      if (distance(previous) > 0) zoom.value = Number(zoom.value)*distance(event)/distance(previous);
+    }
+    pan((event.clientX-previous.clientX)/points.size,(event.clientY-previous.clientY)/points.size);
+  };
+  canvas.onpointercancel = canvas.onpointerup = canvas.onlostpointercapture = event => points.delete(event.pointerId);
+  canvas.onkeydown = event => {
+    const delta = {ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[event.key];
+    if (delta) { event.preventDefault(); pan(...delta); }
+  };
+  zoom.oninput = draw;
+  dialog.onclose = () => {
+    points.clear();
+    image = null;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+  };
+  async function startCrop(source) {
+    const status = $('#avatar-status');
+    const buttons = $$('#profile-page button');
+    buttons.forEach(button => button.disabled = true);
+    status.textContent = '正在读取照片…';
+    const file = source instanceof File;
+    let url;
+    try {
+      if (file && (source.size > 30*1024*1024 || source.type === 'image/svg+xml')) {
+        throw new Error('请选择 30 MB 以内的照片');
+      }
+      url = file ? URL.createObjectURL(source) : source;
+      image = new Image();
+      image.src = url;
+      await image.decode();
+      centerX = image.naturalWidth/2;
+      centerY = image.naturalHeight/2;
+      zoom.value = 1;
+      draw();
+      status.textContent = '';
+      $('.error',dialog).textContent = '';
+      dialog.showModal();
+    } catch {
+      image = null;
+      status.textContent = '无法读取照片，请选择 30 MB 以内的 JPG 或 PNG 照片重试';
+    } finally {
+      if (file && url) URL.revokeObjectURL(url);
+      buttons.forEach(button => button.disabled = false);
+    }
+  }
+  $('#choose-photo').onclick = () => $('#avatar-album').click();
+  $('#take-photo').onclick = () => $('#avatar-camera').click();
+  $('#avatar-preview').onclick = () => isPhoto(state.draftAvatar) ? startCrop(state.draftAvatar) : $('#avatar-album').click();
+  for (const input of $$('#avatar-album,#avatar-camera')) input.onchange = () => {
+    const file = input.files[0];
+    input.value = '';
+    if (file) startCrop(file);
+  };
+  $('#crop-apply').onclick = () => {
+    // Only encode cropped pixels. Never upload the source file or its metadata.
+    const output = document.createElement('canvas');
+    output.width = output.height = 192;
+    const pixels = output.getContext('2d');
+    pixels.fillStyle = '#fff';
+    pixels.fillRect(0,0,192,192);
+    pixels.beginPath();
+    pixels.arc(96,96,96,0,Math.PI*2);
+    pixels.clip();
+    pixels.drawImage(canvas,0,0,192,192);
+    for (const quality of [.88,.78,.66,.5,.32,.2]) {
+      const photo = output.toDataURL('image/jpeg',quality);
+      if (isPhoto(photo) && photo.length <= 28000) {
+        previewAvatar(photo);
+        dialog.close();
+        return;
+      }
+    }
+    $('.error',dialog).textContent = '照片处理失败，请换一张试试';
+  };
+}
+
 function showProfile(edit = false) {
   $('#account').close();
   state.editProfile = edit;
   const profile = edit ? state.profile : {};
   $('#baby-name').value = profile.name || '';
+  previewAvatar(edit ? profile.avatar ?? null : 'bunny');
   $('#birthday').value = profile.birthDate || '';
   $('#birthday').max = dayKey();
   $('#gender').value = profile.sex || '';
@@ -197,8 +332,8 @@ function activateBaby(baby) {
   $('#account').close();
   $('#account-name').textContent = state.user.username;
   $('#baby-list').innerHTML = state.babies.map(item => `<button data-baby="${item.id}" class="${item.id === baby.id ? 'active' : ''}">
-    <span class="baby-icon">${escapeHtml([...item.profile.name][0])}</span>${escapeHtml(item.profile.name)}<small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
-  for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.textContent = [...baby.profile.name][0];
+    <span class="baby-icon">${avatarMarkup(item.profile.avatar,item.profile.name)}</span>${escapeHtml(item.profile.name)}<small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
+  for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.innerHTML = avatarMarkup(baby.profile.avatar,baby.profile.name);
   $('#baby-age').textContent = $('#mobile-baby-age').textContent = '出生第 '+babyAge()+' 天';
   $('#baby-name-side').textContent = $('#mobile-baby-name').textContent = baby.profile.name;
   $('#agent-status').innerHTML = '<i></i>' + (state.model ? 'DeepSeek' : '本地解析');
@@ -241,6 +376,7 @@ function bindForm(id, callback) {
 const accountsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('baby-record-account') : null;
 if (accountsChannel) accountsChannel.onmessage = () => location.reload();
 function bindAccount() {
+  bindAvatar();
   $$('[data-install]').forEach(button => button.onclick = () => $('#install').showModal());
   $('#day-overview').onclick = () => {
     state.selectedDate = dayKey();
@@ -269,6 +405,7 @@ function bindAccount() {
   bindForm('#profile-form',async () => {
     const editing = state.editProfile;
     const updated = await write(editing ? babyPath() : '/babies',{
+      avatar: editing && state.draftAvatar === (state.profile.avatar ?? null) ? undefined : state.draftAvatar,
       name:$('#baby-name').value, birthDate:$('#birthday').value, sex:$('#gender').value,
     }, editing ? 'PUT' : 'POST');
     if (editing) state.babies = state.babies.map(b => b.id === updated.id ? updated : b);

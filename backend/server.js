@@ -108,6 +108,31 @@ async function bodyOf(req) {
 }
 
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+const presetAvatars = new Set(['bunny','bear','chick','cat','panda','koala']);
+function validAvatar(value) {
+  if (value === null || presetAvatars.has(value)) return true;
+  const prefix = 'data:image/jpeg;base64,';
+  if (typeof value !== 'string' || value.length > 28000 || !value.startsWith(prefix)) return false;
+  const encoded = value.slice(prefix.length);
+  const bytes = Buffer.from(encoded,'base64');
+  if (bytes.length < 32 || bytes.toString('base64') !== encoded ||
+      bytes.readUInt16BE(0) !== 0xffd8 || bytes.readUInt16BE(bytes.length-2) !== 0xffd9) return false;
+  // Read JPEG frame dimensions without decompressing untrusted input.
+  let frame = false;
+  for (let offset = 2; offset + 4 <= bytes.length;) {
+    if (bytes[offset] !== 0xff) return false;
+    const marker = bytes[offset+1];
+    const length = bytes.readUInt16BE(offset+2);
+    if (length < 2 || offset + 2 + length > bytes.length - 2) return false;
+    if (marker === 0xda) return frame;
+    if (marker === 0xc0 || marker === 0xc2) {
+      if (frame || length < 11 || bytes.readUInt16BE(offset+5) !== 192 || bytes.readUInt16BE(offset+7) !== 192) return false;
+      frame = true;
+    } else if (marker !== 0xc4 && marker >= 0xc0 && marker <= 0xcf) return false;
+    offset += 2 + length;
+  }
+  return false;
+}
 function profile(input) {
   const name = cleanText(input.name, 30);
   const birthDate = cleanText(input.birthDate, 10);
@@ -115,7 +140,13 @@ function profile(input) {
   if (!name) fail(400,'请先填写宝宝的名字');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || !Number.isFinite(+date) ||
       date.toISOString().slice(0,10) !== birthDate || birthDate > new Date().toLocaleDateString('sv-SE')) fail(400,'出生日期无效');
-  return { name, birthDate, sex: ['男','女'].includes(input.sex) ? input.sex : '', updatedAt:new Date().toISOString() };
+  const data = { name, birthDate, sex: ['男','女'].includes(input.sex) ? input.sex : '', updatedAt:new Date().toISOString() };
+  // Older app versions omit avatar on PUT. Preserve the saved photo in that case.
+  if (input.avatar !== undefined) {
+    if (!validAvatar(input.avatar)) fail(400,'头像无效，请重新选择');
+    data.avatar = input.avatar;
+  }
+  return data;
 }
 async function save(db, baby, input, id) {
   if (id) {
@@ -230,7 +261,7 @@ export async function handler(req,res) {
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
   try {
     const origin = (hosted ? 'https://' : 'http://')+req.headers.host;
     if ((!hosted && !['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)) ||
