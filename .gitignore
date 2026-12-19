@@ -19,3 +19,10 @@
 !/data/README.md
 /front/web/assets/
 supabase/.temp/
+
+# Personal provisioning files and unsanitized exports
+*.p8
+*.cer
+*.xcarchive/
+*.ipa
+*.local
