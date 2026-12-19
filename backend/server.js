@@ -70,11 +70,12 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
+  '.webp': 'image/webp',
 };
 
 async function serveStatic(res, pathname) {
   const requested = pathname === '/' ? 'index.html' : pathname.slice(1);
-  if (!['index.html','app.js','styles.css','sw.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'].includes(requested)) return send(res,404,{error:'页面不存在'});
+  if (!['index.html','app.js','styles.css','sw.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png','baby-portraits.webp'].includes(requested)) return send(res,404,{error:'页面不存在'});
   const file = path.join(STATIC_DIR,requested);
   try {
     const content = await readFile(file);
@@ -108,7 +109,10 @@ async function bodyOf(req) {
 }
 
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
-const presetAvatars = new Set(['bunny','bear','chick','cat','panda','koala']);
+const presetAvatars = new Set([
+  'girl-bow','girl-buns','girl-daisy','boy-curl','boy-cap','boy-bib',
+  'bunny','bear','chick','cat','panda','koala', // Previously saved profiles.
+]);
 function validAvatar(value) {
   if (value === null || presetAvatars.has(value)) return true;
   const prefix = 'data:image/jpeg;base64,';

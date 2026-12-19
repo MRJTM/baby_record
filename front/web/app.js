@@ -147,17 +147,27 @@ function authMode(register) {
   $('#password').autocomplete = register ? 'new-password' : 'current-password';
   $('#auth-form .error').textContent = '';
 }
-const avatars = new Map([
-  ['bunny','小兔'], ['bear','小熊'], ['chick','小鸡'],
-  ['cat','小猫'], ['panda','熊猫'], ['koala','考拉'],
-]);
+// Positions in the 3 × 2 illustration sheet, independent of the picker order.
+const portraits = [
+  {id:'girl-bow', label:'粉色蝴蝶结', position:'0% 0%'},
+  {id:'girl-buns', label:'双发髻', position:'100% 0%'},
+  {id:'girl-daisy', label:'小花发夹', position:'50% 100%'},
+  {id:'boy-curl', label:'小卷发', position:'50% 0%'},
+  {id:'boy-cap', label:'小熊帽', position:'0% 100%'},
+  {id:'boy-bib', label:'橘色围兜', position:'100% 100%'},
+];
+const legacyAvatars = new Set(['bunny','bear','chick','cat','panda','koala']);
+const defaultPortrait = sex => sex === '男' ? 'boy-curl' : 'girl-bow';
 const isPhoto = value => typeof value === 'string' && value.startsWith('data:image/jpeg;base64,');
 function avatarMarkup(value, name) {
-  if (avatars.has(value)) return `<svg aria-hidden="true"><use href="#baby-${value}"/></svg>`;
+  const portrait = portraits.find(item => item.id === value);
+  if (portrait) return `<span class="baby-portrait" aria-hidden="true" data-portrait="${portrait.id}" style="background-position:${portrait.position}"></span>`;
+  if (legacyAvatars.has(value)) return `<svg aria-hidden="true"><use href="#baby-${value}"/></svg>`;
   if (isPhoto(value)) return `<img src="${escapeHtml(value)}" alt="">`;
   return escapeHtml([...name.trim()][0] || '宝');
 }
-function previewAvatar(value) {
+function previewAvatar(value, automatic = false) {
+  state.autoAvatar = automatic;
   state.draftAvatar = value;
   const preview = $('#avatar-preview');
   preview.innerHTML = avatarMarkup(value,$('#baby-name').value);
@@ -167,8 +177,14 @@ function previewAvatar(value) {
   $('#avatar-status').textContent = '';
 }
 function bindAvatar() {
-  $('#avatar-presets').innerHTML = Array.from(avatars,([id,label]) =>
-    `<button type="button" data-avatar="${id}" aria-label="${label}">${avatarMarkup(id)}<span class="picked">${icon('check')}</span></button>`).join('');
+  $('#avatar-presets').innerHTML = [['girl','女宝'],['boy','男宝']].map(([group,title]) => {
+    const choices = portraits.filter(item => item.id.startsWith(group+'-')).map(({id,label}) =>
+      `<button type="button" data-avatar="${id}" aria-label="${title}，${label}">${avatarMarkup(id)}<span class="picked">${icon('check')}</span></button>`).join('');
+    return `<div class="portrait-row"><span>${title}</span>${choices}</div>`;
+  }).join('');
+  $('#gender').onchange = event => {
+    if (state.autoAvatar) previewAvatar(defaultPortrait(event.target.value),true);
+  };
   for (const button of $$('[data-avatar]')) button.onclick = () => previewAvatar(button.dataset.avatar);
   $('#avatar-reset').onclick = () => previewAvatar(null);
   $('#baby-name').oninput = () => { if (!state.draftAvatar) previewAvatar(null); };
@@ -286,7 +302,7 @@ function showProfile(edit = false) {
   state.editProfile = edit;
   const profile = edit ? state.profile : {};
   $('#baby-name').value = profile.name || '';
-  previewAvatar(edit ? profile.avatar ?? null : 'bunny');
+  previewAvatar(edit ? profile.avatar ?? null : defaultPortrait(profile.sex),!edit);
   $('#birthday').value = profile.birthDate || '';
   $('#birthday').max = dayKey();
   $('#gender').value = profile.sex || '';

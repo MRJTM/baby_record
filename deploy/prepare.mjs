@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = await mkdtemp(join(tmpdir(),'baby-web-'));
 for (const folder of ['front/web','backend','deploy','api']) await mkdir(join(out,folder), {recursive:true});
-for (const name of ['index.html','app.js','styles.css','icon-180.png','icon-192.png','icon-512.png','sw.js','manifest.webmanifest']) {
+for (const name of ['index.html','app.js','styles.css','icon-180.png','icon-192.png','icon-512.png','sw.js','manifest.webmanifest','baby-portraits.webp']) {
   await copyFile(join(root,'front/web',name),join(out,'front/web',name));
 }
 for (const name of ['server.js','database.js','agent.js','supabase-ca.crt','package.json','package-lock.json']) {

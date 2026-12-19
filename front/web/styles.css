@@ -557,7 +557,7 @@ button:disabled { opacity:.55; cursor:wait; }
 .baby-icon { overflow:hidden; }
 .baby-icon > svg,.baby-icon > img { width:100%; height:100%; stroke:none; border:0; display:block; pointer-events:none; }
 .avatar-picker { padding-bottom:16px; border-bottom:1px solid var(--line); }
-.avatar-row,.avatar-heading,.avatar-sources,#avatar-presets,.crop-scale { display:flex; align-items:center; justify-content:space-between; }
+.avatar-row,.avatar-heading,.avatar-sources,.crop-scale { display:flex; align-items:center; justify-content:space-between; }
 .avatar-row { gap:18px; }
 #avatar-preview { width:78px; height:78px; font-size:30px; box-shadow:0 0 0 3px white,0 3px 14px #88495f1f; }
 .avatar-options { flex:1; min-width:0; }
@@ -567,8 +567,11 @@ button:disabled { opacity:.55; cursor:wait; }
 .avatar-sources button { display:flex; align-items:center; justify-content:center; gap:5px; background:var(--pink-faint); color:#bc385a; border-radius:12px; height:42px; flex:1; font-size:14px; font-weight:500; }
 .avatar-sources button:first-child { flex:1.27; }
 .avatar-sources svg { width:17px; height:17px; }
-#avatar-presets { margin-top:16px; }
-#avatar-presets button { width:min(16%,48px); min-height:0; aspect-ratio:1; border-radius:50%; padding:3px; position:relative; }
+.baby-portrait { display:block; width:100%; height:100%; border-radius:50%; background-image:url('/baby-portraits.webp'); background-size:300% 200%; background-repeat:no-repeat; pointer-events:none; }
+#avatar-presets { display:grid; gap:8px; margin-top:16px; }
+.portrait-row { display:grid; grid-template-columns:40px repeat(3,1fr); align-items:center; justify-items:center; color:#846974; font-size:13px; font-weight:500; }
+#avatar-presets button { width:clamp(54px,15vw,66px); aspect-ratio:1; min-height:0; border-radius:50%; padding:4px; position:relative; touch-action:manipulation; }
+#avatar-presets .baby-portrait { position:absolute; inset:4px; width:auto; height:auto; }
 #avatar-presets svg { width:100%; height:100%; stroke:none; display:block; }
 #avatar-presets button[aria-pressed=true] { box-shadow:inset 0 0 0 2px var(--pink); }
 #avatar-presets .picked { position:absolute; bottom:0; right:0; width:16px; height:16px; border-radius:50%; color:white; background:var(--pink); border:1px solid white; display:none; }
