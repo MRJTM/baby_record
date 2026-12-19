@@ -127,7 +127,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .message.user .message-content { color: #fff; background: var(--pink); border-radius: 16px 4px 16px 16px; line-height: 1.65; }
 .message.user .message-meta { text-align: right; }
 .message.loading .message-content { padding: 13px 18px; }
-.typing { display: flex; gap: 4px; }
+.typing { display:flex; align-items:center; gap:4px; color:#866472; }
 .typing i { width: 5px; height: 5px; border-radius: 50%; background: #C8AAB4; animation: typing 1s infinite ease-in-out; }
 .typing i:nth-child(2) { animation-delay: .15s; }
 .typing i:nth-child(3) { animation-delay: .3s; }
@@ -146,7 +146,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .quick-prompts::-webkit-scrollbar { display: none; }
 .quick-prompts button { flex: none; padding: 7px 10px; border: 1px solid var(--line); border-radius: 999px; color: #806D74; background: #fff; font-size: 9px; }
 .quick-prompts button:hover { border-color: #F3B4C3; color: var(--pink-deep); background: var(--pink-faint); }
-.composer { display: flex; align-items: flex-end; gap: 7px; padding: 9px; border: 1.5px solid #EBCDD4; border-radius: 18px; background: #fff; box-shadow: 0 7px 22px rgba(108, 62, 77, .07); transition: border-color .18s, box-shadow .18s; }
+.composer { display: flex; align-items: center; gap: 7px; padding: 9px; border: 1.5px solid #EBCDD4; border-radius: 18px; background: #fff; box-shadow: 0 7px 22px rgba(108, 62, 77, .07); transition: border-color .18s, box-shadow .18s; }
 .composer:focus-within { border-color: var(--pink); box-shadow: 0 8px 25px rgba(242, 85, 124, .11); }
 .composer textarea { flex: 1; min-width: 0; max-height: 110px; padding: 7px 5px 6px 8px; resize: none; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: 12px; line-height: 1.6; }
 .composer textarea::placeholder { color: #B09CA3; }
@@ -587,3 +587,14 @@ button:disabled { opacity:.55; cursor:wait; }
  .avatar-sources button { font-size:13px; gap:3px; }
  .avatar-sources svg { width:15px; height:15px; }
 }
+
+/* 语音输入与对话恢复 */
+.ask-again { display:block; color:var(--pink-deep); font-weight:600; font-size:14px; min-height:44px; }
+#voice-button { flex:none; width:48px; height:48px; touch-action:manipulation; }
+#voice-button[aria-pressed=true] svg { display:none; }
+#voice-button[aria-pressed=true]::after { content:''; width:15px; height:15px; background:currentColor; border-radius:4px; }
+#voice-button[data-phase=starting]::after,#voice-button[data-phase=stopping]::after { border:2px solid currentColor; border-right-color:transparent; background:none; border-radius:50%; animation:mic-wait .7s linear infinite; }
+@keyframes mic-wait { to { transform:rotate(360deg); } }
+#voice-panel { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:44px; padding:0 6px; color:#94324c; font-size:13px; line-height:1.5; }
+#voice-panel:not(.hidden) + .quick-prompts { display:none; }
+#voice-keyboard { color:var(--pink-deep); min-height:44px; flex:none; font-weight:600; }

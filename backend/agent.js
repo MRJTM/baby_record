@@ -108,19 +108,38 @@ function parseLocalRecord(text) {
 }
 
 
-function fallback(text, summary) {
+function fallback(text, summary, allowRecord = true) {
   const answer = localAnswer(text, summary);
-  const parsed = !answer && !/[?？]|怎么|多久|多少|几次/.test(text) ? parseLocalRecord(text) : null;
+  const parsed = allowRecord && !answer && !/[?？]|怎么|多久|多少|几次|吗|是否|为什么|正常|建议|如何|什么|能不能|应该/.test(text) ? parseLocalRecord(text) : null;
   const record = parsed && !parsed.needsTime ? parsed : null;
-  const reply = answer?.content || (parsed?.needsTime ? '请补充开始时间。' : record ? '已经帮你记好了。' : '暂时连不上小漪，可以稍后再试，或直接说「刚才瓶喂 120 毫升」。');
+  const reply = answer?.content || (parsed?.needsTime ? '请补充开始时间。' : record ? '已经帮你记好了。' : '暂时没有收到有效回答，请稍后再试。本次没有新增记录。');
   return { reply: '本地解析 · ' + reply, record, engine: 'local' };
+}
+
+function visibleText(value) {
+  return typeof value === 'string' ? value.replace(/[\u200b\u200c\u200d\u2060\ufeff]/gu,'').trim() : '';
+}
+
+function parseAnswer(content, allowPlain) {
+  const raw = visibleText(content).replace(/^```(?:json)?\s*|\s*```$/gi,'').trim();
+  if (!raw) return null;
+  let parsed;
+  try { parsed = JSON.parse(raw); }
+  catch {
+    // Never show a truncated JSON object or the model's internal fields as a reply.
+    if (!allowPlain || /^[{\[]|^<think>/i.test(raw)) return null;
+    parsed = { reply:raw };
+  }
+  const reply = visibleText(typeof parsed === 'string' ? parsed : parsed?.reply).slice(0,6000);
+  if (!reply || reply === '已处理。') return null;
+  return { reply, record:parsed?.record ?? null, engine:'deepseek' };
 }
 
 export async function ask(baby, thread, text) {
   const summary = summaryFor(baby.records);
   const ageDays = Math.floor((Date.now() - new Date(baby.profile.birthDate+'T00:00:00'))/86400000) + 1;
-  const messages = baby.turns.filter(t => t.threadId === thread).slice(-5).flatMap(t => [
-    { role: 'user', content: t.question }, { role: 'assistant', content: t.reply },
+  const messages = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply)).slice(-5).flatMap(t => [
+    { role: 'user', content: t.question }, { role: 'assistant', content: JSON.stringify({reply:t.reply,record:null}) },
   ]);
   messages.push({ role: 'user', content: text });
   if (!DEEPSEEK_API_KEY) return fallback(text, summary);
@@ -130,9 +149,9 @@ export async function ask(baby, thread, text) {
 只输出一个 JSON 对象，不要使用 Markdown：{"reply":"对用户说的话","record":null}。
 如果用户的话包含可确定的宝宝行为，把 record 填成对象并保存：{"type":"feeding|sleep|diaper|other","startAt":"YYYY-MM-DDTHH:mm:ss","endAt":"YYYY-MM-DDTHH:mm:ss或null","feedingMethod":"breast|bottle或null","amountMl":数字或null,"side":"left|right|both或null","diaperKind":"wet|dirty|mixed或null","note":"备注"}。
 母乳亲喂对应 breast，瓶喂对应 bottle；用户没说奶量时 amountMl 必须为 null，不得估算。只有开始时间、仍在持续的睡眠，endAt 为 null。时间含糊时 record 为 null，并在 reply 中只追问缺少的信息。
-普通问答 record 为 null。回答温柔、简洁、具体，不替代医生，不做疾病诊断；遇到危险症状应建议及时就医。`;
+普通问答 record 为 null。reply 必须是非空的中文正文，直接回答问题，不要只给确认语。回答温柔、简洁、具体，不替代医生，不做疾病诊断；遇到危险症状应建议及时就医。`;
 
-  try {
+  async function complete(structured) {
     const response = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: {
@@ -143,26 +162,30 @@ export async function ask(baby, thread, text) {
         model: DEEPSEEK_MODEL,
         messages: [{ role: 'system', content: system }, ...messages],
         temperature: 0.2,
-        response_format: { type: 'json_object' },
+        thinking: { type:'disabled' },
+        max_tokens: 1500,
+        ...(structured ? {response_format:{type:'json_object'}} : {}),
       }),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(18000),
     });
     if (!response.ok) {
       throw new Error('DeepSeek HTTP '+response.status);
     }
     const result = await response.json();
-    const content = result.choices?.[0]?.message?.content || '';
-    if (!content) throw new Error('empty response');
-    let parsed;
-    try {
-      parsed = JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-    } catch {
-      parsed = { reply: content || '我没有听清，可以换一种说法再试一次。', record: null };
-    }
-
-    return { reply: String(parsed.reply || '已处理。').slice(0,6000), record: parsed.record, engine: 'deepseek' };
+    const choice = result.choices?.[0];
+    if (choice?.finish_reason === 'length') return null;
+    return parseAnswer(choice?.message?.content,!structured);
+  }
+  let retrying = false;
+  try {
+    // JSON mode can replace non-JSON output with spaces even when finish_reason is stop.
+    // Both attempts precede the single transaction that saves the turn and its record.
+    const answer = await complete(true);
+    if (answer) return answer;
+    retrying = true;
+    return await complete(false) ?? fallback(text,summary,false);
   } catch (error) {
     console.warn('模型暂不可用', error.name, error.cause?.code);
-    return fallback(text,summary);
+    return fallback(text,summary,!retrying);
   }
 }

@@ -28,7 +28,7 @@ const state = {
   formType: 'feeding',
   model: null,
   messages: [],
-  listening: false,
+  voice: null,
 };
 
 function formatTime(value) {
@@ -112,7 +112,10 @@ async function request(path, options = {}) {
   let response;
   try {
     response = await fetch('/api'+path, { ...options, headers, cache:'no-store' });
-  } catch { throw new Error('网络连接中断，请检查网络后重试'); }
+  } catch {
+    if (options.signal?.aborted) throw new Error('回复超时，请重试');
+    throw new Error('网络连接中断，请检查网络后重试');
+  }
   const data = await response.json().catch(() => { throw new Error('暂时无法连接成长记，请稍后重试'); });
   if (!response.ok) {
     if (response.status === 401 && path !== '/login') {
@@ -321,7 +324,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
   }
 }
 function activateBaby(baby) {
-  state.recognition?.abort();
+  cancelVoice();
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
     selectedDate:dayKey(), filter:'all', messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
@@ -427,6 +430,7 @@ function bindAccount() {
   $$('[data-close]').forEach(el => el.onclick=() => el.closest('dialog').close());
   $$('[data-account]').forEach(el => el.onclick=() => {
     if (state.sending || state.saving) return toast('正在保存，请稍候');
+    cancelVoice();
     $('#account .error').textContent = '';
     $('#account').showModal();
   });
@@ -436,7 +440,7 @@ function bindAccount() {
     $('#account').close();
     if (id !== state.babyId) await loadData(id);
   };
-  $('#show-history').onclick = () => $('#history').showModal();
+  $('#show-history').onclick = () => { cancelVoice(); $('#history').showModal(); };
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-thread]');
     if (!button || state.sending) return;
@@ -486,7 +490,7 @@ function switchView(view) {
   if (!VIEW_COPY[view]) return;
   state.view = view;
   document.body.classList.toggle('chat-open', view === 'agent');
-  if (view !== 'agent') $('#chat-input').blur();
+  if (view !== 'agent') { cancelVoice(); $('#chat-input').blur(); }
   $$('.view').forEach((element) => element.classList.toggle('active', element.id === `view-${view}`));
   $$('[data-view]').forEach((button) => button.classList.toggle('active', button.dataset.view === view));
   $('#view-title').textContent = VIEW_COPY[view][0];
@@ -509,6 +513,9 @@ function resetChat() {
   renderMessages();
 }
 
+function readableReply(value) {
+  return typeof value === 'string' && /[^\s\u200b-\u200d\u2060\ufeff]/u.test(value);
+}
 function renderMessages() {
   const container = $('#messages');
   container.innerHTML = `
@@ -520,6 +527,8 @@ function renderMessages() {
   for (const message of state.messages) {
     const wrapper = document.createElement('div');
     wrapper.className = `message ${message.role}${message.loading ? ' loading' : ''}`;
+    const missing = message.role === 'assistant' && !message.loading && !readableReply(message.content);
+    const content = missing ? (message.record ? '这条记录已保存。' : '这次没有收到有效回答。') : message.content;
     const parsed = message.record ? `
       <div class="parsed-record">
         <div class="parsed-record-head">${icon('check')}已整理并保存这条记录</div>
@@ -532,7 +541,8 @@ function renderMessages() {
       </div>` : '';
     wrapper.innerHTML = `${message.role === 'assistant' ? `<span class="message-avatar">${icon('spark')}</span>` : ''}
       <div class="message-body">
-        <div class="message-content">${message.loading ? '<span class="typing"><i></i><i></i><i></i></span>' : escapeHtml(message.content)}</div>
+        <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : escapeHtml(content)}</div>
+        ${missing && message.turnId && !message.record ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
         ${parsed}
         <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
@@ -560,12 +570,13 @@ function renderThreads() {
 }
 function selectThread(id) {
   if (state.sending) return toast('小漪正在回复，请稍候');
+  cancelVoice();
   state.thread = id || crypto.randomUUID();
   state.retryTurn = null;
-  $('#chat-input').value = '';
+  setChatInput('');
   state.messages = state.turns.filter(turn => turn.threadId === id).flatMap(turn => [
     {role:'user',content:turn.question,time:turn.time},
-    {role:'assistant',content:turn.reply,time:turn.time,record:state.records.find(record => record.id === turn.recordId)},
+    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,record:state.records.find(record => record.id === turn.recordId)},
   ]);
   if (!state.messages.length) resetChat();
   else renderMessages();
@@ -574,19 +585,23 @@ function selectThread(id) {
 
 async function sendMessage(raw) {
   const text = raw.trim();
+  if (!text && state.voice) return stopVoice();
   if (!text || state.sending || !state.babyId) return;
   if (!navigator.onLine) return toast('当前离线，联网后再发送');
+  cancelVoice();
   state.sending = true;
   $('.composer-button.send').disabled = true;
   const turn = state.retryTurn?.text === text ? state.retryTurn : { id:crypto.randomUUID(), threadId:state.thread, text };
   const input = $('#chat-input');
-  input.value = '';
-  input.style.height = 'auto';
+  setChatInput('');
   const prior = state.messages.slice();
   pushMessage('user',text);
   pushMessage('assistant','',{loading:true});
   try {
-    const result = await write(babyPath()+'/agent',turn);
+    const result = await request(babyPath()+'/agent',{
+      method:'POST', body:JSON.stringify(turn), signal:AbortSignal.timeout?.(55000),
+    });
+    if (!readableReply(result?.reply) && !result?.record) throw new Error('没有收到有效回答，请再试一次');
     state.retryTurn = null;
     state.turns.push(result);
     if (result.engine) $('#agent-status').innerHTML = '<i></i>' + (result.engine === 'deepseek' ? 'DeepSeek' : '本地解析');
@@ -598,7 +613,7 @@ async function sendMessage(raw) {
     state.retryTurn = turn;
     state.messages = prior;
     renderMessages();
-    if (!input.value) input.value = text;
+    if (!input.value) setChatInput(text);
     toast(error.message);
   } finally { state.sending = false; $('.composer-button.send').disabled = false; }
 }
@@ -879,42 +894,122 @@ function toast(message) {
   setTimeout(() => element.remove(), 2800);
 }
 
+function resizeChatInput(input) {
+  input.style.height = 'auto';
+  if (input.value) input.style.height = Math.min(input.scrollHeight,110)+'px';
+}
+
+function setChatInput(text) {
+  const input = $('#chat-input');
+  input.value = text.slice(0,input.maxLength);
+  resizeChatInput(input);
+  input.scrollTop = input.scrollHeight;
+}
+
+function showVoice(message = '', offerKeyboard = false) {
+  const button = $('#voice-button');
+  const phase = state.voice?.phase;
+  const active = !!phase;
+  button.dataset.phase = phase || 'idle';
+  button.classList.toggle('listening',phase === 'listening');
+  button.setAttribute('aria-pressed',String(active));
+  button.title = phase === 'starting' ? '取消启动' : active ? '停止语音输入' : '语音输入';
+  button.setAttribute('aria-label',button.title);
+  $('#voice-status').textContent = message;
+  $('#voice-keyboard').classList.toggle('hidden',!offerKeyboard);
+  $('#voice-panel').classList.toggle('hidden',!message);
+}
+
+function cancelVoice(message = '', offerKeyboard = false) {
+  const voice = state.voice;
+  state.voice = null; // Ignore late callbacks, including synchronous abort events.
+  if (voice) {
+    clearTimeout(voice.timer);
+    try { voice.recognition.abort(); } catch {}
+  }
+  showVoice(message,offerKeyboard);
+}
+
+function stopVoice() {
+  const voice = state.voice;
+  if (!voice || voice.phase === 'stopping') return;
+  if (voice.phase === 'starting') return cancelVoice();
+  voice.phase = 'stopping';
+  showVoice('正在整理语音…');
+  clearTimeout(voice.timer);
+  // Some devices omit the end event. Keep any partial transcript and unlock the mic.
+  voice.timer = setTimeout(() => {
+    if (voice === state.voice) cancelVoice(voice.heard ? '' : '没听清，请再点话筒试试',!voice.heard);
+  },2500);
+  try { voice.recognition.stop(); }
+  catch { cancelVoice('语音已停止，可再次点击话筒',true); }
+}
+
 function toggleVoice() {
+  if (state.voice) return stopVoice();
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const input = $('#chat-input');
   if (!Recognition) {
-    $('#chat-input').focus();
-    toast('请点键盘上的麦克风，用系统听写输入');
+    input.focus();
+    showVoice('此浏览器不支持语音识别，请点键盘上的麦克风听写');
     return;
   }
-  if (state.listening) {
-    state.recognition?.stop();
-    return;
+  const initial = input.value.trimEnd();
+  if (initial.length >= input.maxLength) return toast('输入已满，请先发送或删减文字');
+  input.blur();
+  try {
+    const recognition = new Recognition();
+    const voice = { recognition, phase:'starting', heard:false };
+    state.voice = voice;
+    showVoice('正在启动话筒…');
+    recognition.lang = 'zh-CN';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    const ready = () => {
+      if (state.voice !== voice || voice.phase !== 'starting') return;
+      clearTimeout(voice.timer);
+      voice.phase = 'listening';
+      showVoice('正在听，再点一次话筒结束');
+      voice.timer = setTimeout(() => { if (state.voice === voice) stopVoice(); },45000);
+    };
+    recognition.onstart = recognition.onaudiostart = recognition.onspeechstart = ready;
+    recognition.onresult = event => {
+      if (state.voice !== voice) return;
+      ready();
+      // Safari may expose an indexed result list without an iterator.
+      const transcript = Array.from(event.results, r => r[0]?.transcript || '').join('').trim();
+      if (!transcript) return;
+      voice.heard = true;
+      const join = initial && !/[，。！？、,.!?]$/.test(initial) ? '，' : '';
+      const text = initial + join + transcript;
+      setChatInput(text);
+      if (text.length > input.maxLength) cancelVoice('已达到字数上限，请检查文字后发送');
+    };
+    recognition.onerror = event => {
+      if (state.voice !== voice) return;
+      const errors = {
+        'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
+        'service-not-allowed':'浏览器未启用语音识别',
+        'audio-capture':'无法打开话筒，请检查是否被占用',
+        'network':'语音识别网络异常，请稍后重试',
+        'no-speech':'没听到声音，请再点话筒试试',
+        'language-not-supported':'此设备暂不支持中文语音识别',
+      };
+      cancelVoice(errors[event.error] || '语音输入中断，请重试',true);
+    };
+    recognition.onend = () => {
+      if (state.voice !== voice) return;
+      clearTimeout(voice.timer);
+      state.voice = null;
+      showVoice(voice.heard ? '' : '没听清，请再点话筒试试',!voice.heard);
+    };
+    voice.timer = setTimeout(() => {
+      if (state.voice === voice) cancelVoice('话筒启动超时，请检查权限后重试',true);
+    },12000);
+    recognition.start();
+  } catch {
+    cancelVoice('语音启动失败，请重试或用键盘听写',true);
   }
-  const recognition = new Recognition();
-  state.recognition = recognition;
-  recognition.lang = 'zh-CN';
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  const initial = $('#chat-input').value;
-  recognition.onstart = () => {
-    state.listening = true;
-    $('#voice-button').classList.add('listening');
-    $('#composer-note').textContent = '正在听，请自然地说…';
-  };
-  recognition.onresult = (event) => {
-    const transcript = [...event.results].map((result) => result[0].transcript).join('');
-    $('#chat-input').value = `${initial}${initial ? '，' : ''}${transcript}`;
-  };
-  recognition.onerror = (event) => {
-    if (event.error !== 'aborted') toast(event.error === 'not-allowed' ? '请允许浏览器使用麦克风' : '没有听清，请再试一次');
-  };
-  recognition.onend = () => {
-    state.listening = false;
-    $('#voice-button').classList.remove('listening');
-    $('#composer-note').textContent = '确认识别文字后，点击发送即可记录';
-    $('#chat-input').focus();
-  };
-  recognition.start();
 }
 
 function bindEvents() {
@@ -936,11 +1031,20 @@ function bindEvents() {
     }
   });
   $('#new-chat').onclick = () => selectThread();
+  $('#messages').addEventListener('click', event => {
+    const id = event.target.closest('[data-ask-again]')?.dataset.askAgain;
+    if (!id || state.sending) return;
+    const turn = state.turns.find(t => t.id === id && t.threadId === state.thread);
+    if (!turn) return;
+    if (state.voice || $('#chat-input').value.trim()) return toast('请先处理当前输入的内容');
+    setChatInput(turn.question);
+    $('#chat-input').focus();
+  });
   $('#new-chat-side').onclick = () => { switchView('agent'); selectThread(); };
   $('#chat-form').addEventListener('submit', (event) => { event.preventDefault(); sendMessage($('#chat-input').value); });
   $('#chat-input').addEventListener('input', (event) => {
-    event.target.style.height = 'auto';
-    event.target.style.height = `${Math.min(event.target.scrollHeight, 110)}px`;
+    if (state.voice || !$('#voice-panel').classList.contains('hidden')) cancelVoice();
+    resizeChatInput(event.target);
   });
   $('#chat-input').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -949,7 +1053,17 @@ function bindEvents() {
     }
   });
   $$('#quick-prompts button').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
+  $('#voice-button').addEventListener('pointerdown', event => {
+    // Keep the composer in place until click when the software keyboard is open.
+    if (document.activeElement === $('#chat-input')) event.preventDefault();
+  });
   $('#voice-button').addEventListener('click', toggleVoice);
+  $('#voice-keyboard').onclick = () => {
+    cancelVoice('请点键盘上的麦克风听写，确认文字后发送');
+    $('#chat-input').focus();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelVoice(); });
+  window.addEventListener('pagehide', () => cancelVoice());
   $('#previous-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), -1)); renderRecords(); });
   $('#next-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), 1)); renderRecords(); });
   $('#back-today').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });

@@ -170,6 +170,7 @@ async function chat(session, babyId, body) {
   if (existing) return { ...existing, record: baby.records.find(record => record.id === existing.recordId) };
   // Do not hold an open database transaction while waiting for the model.
   const result = await ask(baby,threadId,text);
+  if (!result.reply?.trim()) fail(502,'小漪没有返回内容，请再试一次');
   return session(async db => {
     let record = null;
     if (result.record) {
