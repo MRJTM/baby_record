@@ -54,10 +54,10 @@ function dateTimeFrom(time, base = new Date()) {
 function localAnswer(text, summary) {
 
   if (/睡了?(多久|多长时间)|睡眠(怎么样|如何)|今天.*睡.*(多少|多久)/.test(text)) {
-    return { content: `宝宝今天一共睡了 ${durationText(summary.sleepMinutes)}。其中正在进行的小睡也计入到这里了；你可以到「数据分析」看看近几天的白天小睡和夜间长睡变化。` };
+    return { content: `🌙 今天已记录的睡眠共 **${durationText(summary.sleepMinutes)}**，包括正在进行的小睡。` };
   }
   if (/今天.*(吃|喂|奶).*(多少|几次)|奶量.*(多少|怎么样)/.test(text)) {
-    return { content: `今天记录了 ${summary.feedCount} 次喂养：母乳亲喂 ${summary.breastCount} 次、瓶喂 ${summary.bottleCount} 次。瓶喂奶量合计 ${summary.milk} ml，亲喂没有换算成奶量。` };
+    return { content: `🍼 今天记录了 **${summary.feedCount} 次喂养**\n- 母乳亲喂 ${summary.breastCount} 次，未折算奶量\n- 瓶喂 ${summary.bottleCount} 次，合计 ==${summary.milk} ml==` };
   }
   if (/喂奶|喂养|奶量/.test(text) && /怎么办|建议|正常吗|规律/.test(text)) {
     return { content: '可以先从记录里看宝宝自己的节奏：每天喂养次数、瓶喂奶量和两次喂养间隔。每个宝宝差异很大，单次偏多或偏少先不用紧张；如果持续明显变化，或伴随精神差、尿量明显减少等情况，建议联系儿保医生。' };
@@ -75,7 +75,7 @@ function parseLocalRecord(text) {
 
   const times = parseChineseTimes(text);
   const now = new Date();
-  if (!times.length && !/刚才|现在/.test(text) && type !== 'diaper') return { needsTime: true, type };
+  if (!times.length && !/刚才|刚刚|现在/.test(text) && type !== 'diaper') return { needsTime: true, type };
   const startTime = times[0] || { hour: now.getHours(), minute: now.getMinutes() };
   let startAt = dateTimeFrom(startTime, now);
   let endAt = times[1] ? dateTimeFrom(times[1], now) : null;
@@ -117,7 +117,8 @@ function fallback(text, summary, allowRecord = true) {
 }
 
 function visibleText(value) {
-  return typeof value === 'string' ? value.replace(/[\u200b\u200c\u200d\u2060\ufeff]/gu,'').trim() : '';
+  // Reject all-invisible replies without stripping joiners inside emoji sequences.
+  return typeof value === 'string' && /[^\s\u200b-\u200d\u2060\ufeff]/u.test(value) ? value.trim() : '';
 }
 
 function parseAnswer(content, allowPlain) {
@@ -143,12 +144,17 @@ export async function ask(baby, thread, text) {
   ]);
   messages.push({ role: 'user', content: text });
   if (!DEEPSEEK_API_KEY) return fallback(text, summary);
-  const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。当前本地时间：${new Date().toString()}。
+  const now = new Date();
+  const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。当前本地时间：${now.toString()}。
 宝宝资料：${JSON.stringify({ageDays, sex: baby.profile.sex})}。今日记录摘要：${JSON.stringify(summary)}。
 你的首要任务是帮助父母快速记录吃奶、睡眠、尿布等事件，并基于记录简明回答。
-只输出一个 JSON 对象，不要使用 Markdown：{"reply":"对用户说的话","record":null}。
+只输出一个合法 JSON 对象，外层不要代码围栏。格式为 {"reply":"对用户说的话","record":null}。
+仅在 reply 字符串内使用简洁的 Markdown 排版，换行必须用 JSON 转义 \\n。第一句直接回答，关键结论用 **加粗**，最重要的数字或注意事项用 ==高亮==，不要整段强调。可在合适处用一两个贴切的表情，如 🍼、🌙。不输出 HTML。
+多个要点用逐行的 "- " 列表，步骤用 "1. " 编号列表。对比多项数据或用户要求表格时用带表头和分隔行的 Markdown 表格，优先 2 至 3 列。例子：| 项目 | 汇总 |\\n| --- | --- |\\n| 瓶喂 | 数据 |。表格前后换行。简短确认无需列表或表格。
+只使用提供的真实数据。无法从今日摘要或当前对话确定的内容要说明缺失，不编造时间、次数或明细。
 如果用户的话包含可确定的宝宝行为，把 record 填成对象并保存：{"type":"feeding|sleep|diaper|other","startAt":"YYYY-MM-DDTHH:mm:ss","endAt":"YYYY-MM-DDTHH:mm:ss或null","feedingMethod":"breast|bottle或null","amountMl":数字或null,"side":"left|right|both或null","diaperKind":"wet|dirty|mixed或null","note":"备注"}。
-母乳亲喂对应 breast，瓶喂对应 bottle；用户没说奶量时 amountMl 必须为 null，不得估算。只有开始时间、仍在持续的睡眠，endAt 为 null。时间含糊时 record 为 null，并在 reply 中只追问缺少的信息。
+母乳亲喂对应 breast，瓶喂对应 bottle；用户没说奶量时 amountMl 必须为 null，不得估算。只有开始时间、仍在持续的睡眠，endAt 为 null。
+“刚才”“刚刚”“现在”都表示当前本地时间，直接使用 ${dateTimeFrom({hour:now.getHours(),minute:now.getMinutes()},now)} 记录，不追问几点。其他时间含糊时 record 为 null，只追问缺少的信息。只有返回完整 record 时才能确认新增记录，数据库保存成功后界面会显示记录卡片。
 普通问答 record 为 null。reply 必须是非空的中文正文，直接回答问题，不要只给确认语。回答温柔、简洁、具体，不替代医生，不做疾病诊断；遇到危险症状应建议及时就医。`;
 
   async function complete(structured) {
@@ -174,7 +180,15 @@ export async function ask(baby, thread, text) {
     const result = await response.json();
     const choice = result.choices?.[0];
     if (choice?.finish_reason === 'length') return null;
-    return parseAnswer(choice?.message?.content,!structured);
+    const answer = parseAnswer(choice?.message?.content,!structured);
+    if (!answer) return null;
+    if (!answer.record && /^(?:刚才|刚刚|现在)[，,]?\s*瓶喂了?\s*\d{1,3}\s*(?:毫升|ml)[。！!]?$/i.test(text)) {
+      const record = parseLocalRecord(text);
+      return { ...answer, reply:`🍼 瓶喂 ==${record.amountMl} 毫升==，按当前时间记下了。`, record };
+    }
+    // A chat-only reply cannot confirm a successful write. Retry inconsistent output.
+    if (!answer.record && /(?:已(?:经)?(?:帮你)?(?:记录|记下|保存)(?:了)?(?:这次|这条|本次|刚才|刚刚)|已帮你(?:记好|记录|保存))/.test(answer.reply)) return null;
+    return answer;
   }
   let retrying = false;
   try {

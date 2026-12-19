@@ -47,7 +47,21 @@ test('两次都无效时显示明确的本地回复，不生成记录',async t =
 });
 
 test('正常问答只调用一次，保留多行正文',async t => {
-  const calls = model(t,JSON.stringify({reply:'第一行\n第二行',record:null}));
-  assert.equal((await ask(baby,'test','请总结')).reply,'第一行\n第二行');
+  const reply = '👨‍👩‍👧 **今天**\n- 瓶喂 ==95 ml==\n\n|项目|次数|\n|---|---|\n|瓶喂|1|';
+  const calls = model(t,JSON.stringify({reply,record:null}));
+  assert.equal((await ask(baby,'test','请总结')).reply,reply);
   assert.equal(calls.length,1);
+});
+
+test('明确的刚才瓶喂即使模型遗漏字段也有记录，提问不会触发补记',async t => {
+  const response = JSON.stringify({reply:'已记录这次瓶喂',record:null});
+  model(t,response,response,response,JSON.stringify({reply:'今天有 **1 次**瓶喂。',record:null}));
+  const event = await ask(baby,'test','刚才瓶喂95毫升');
+  assert.equal(event.record.type,'feeding');
+  assert.equal(event.record.amountMl,95);
+  assert.ok(event.record.startAt);
+  assert.equal((await ask(baby,'test','刚才，瓶喂95毫升')).record.amountMl,95);
+  const answer = await ask(baby,'test','刚才瓶喂95毫升吗？');
+  assert.equal(answer.record,null);
+  assert.equal(answer.reply,'今天有 **1 次**瓶喂。');
 });

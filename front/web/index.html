@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="宝宝成长记">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="format-detection" content="telephone=no">
   <meta name="robots" content="noindex,nofollow,noarchive">
 </head>
@@ -249,10 +249,7 @@
             <div class="messages" id="messages" aria-live="polite"></div>
 
             <div class="chat-bottom">
-              <div id="voice-panel" class="hidden">
-                <span id="voice-status" role="status"></span>
-                <button type="button" id="voice-keyboard">用键盘听写</button>
-              </div>
+              <div id="voice-panel" class="hidden"><span id="voice-status" role="status"></span></div>
               <div class="quick-prompts" id="quick-prompts">
                 <button data-prompt="母乳喂养，从 10 点 50 到 11 点 20">🍼 母乳喂养，10:50–11:20</button>
                 <button data-prompt="12 点瓶喂 120 毫升">12 点瓶喂 120 毫升</button>
@@ -260,7 +257,7 @@
               </div>
               <form class="composer" id="chat-form">
                 <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="说一说宝宝刚做了什么…" aria-label="输入记录或问题" maxlength="2000"></textarea>
-                <button type="button" class="composer-button mic" id="voice-button" aria-label="语音输入" aria-pressed="false" title="语音输入"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <button type="button" class="composer-button mic" id="voice-button" aria-pressed="false" aria-describedby="voice-status"><svg aria-hidden="true"><use href="#i-mic"></use></svg><span>按住说话</span></button>
                 <button type="submit" class="composer-button send" aria-label="发送" title="发送"><svg><use href="#i-send"></use></svg></button>
               </form>
               <p class="composer-note" id="composer-note">可以试试「宝宝从 13 点睡到 14 点 20」</p>

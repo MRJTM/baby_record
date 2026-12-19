@@ -130,6 +130,7 @@ const write = (path, body, method='POST') => request(path,{ method, body:JSON.st
 const babyPath = () => '/babies/'+state.babyId;
 
 function gate(page) {
+  document.documentElement.classList.toggle('in-app',!page);
   $$('.gate-inner > section').forEach(section => section.classList.toggle('hidden', section.id !== page));
   $('#gate').classList.toggle('hidden', !page);
   $('.app-shell').classList.toggle('hidden', !!page);
@@ -523,7 +524,7 @@ function resetChat() {
   const summary = summaryFor(dayKey());
   state.messages = [{
     role: 'assistant',
-    content: `${greeting}，我是小漪。\n${state.profile.name}今天已记录 ${summary.feedCount} 次喂养、${durationText(summary.sleepMinutes)}睡眠。你可以直接说「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
+    content: `${greeting}，我是**小漪** 👋\n${state.profile.name}今天已记录 **${summary.feedCount} 次喂养**、**${durationText(summary.sleepMinutes)}睡眠**。\n\n按住说话，告诉我「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
     time: new Date(),
   }];
   renderMessages();
@@ -532,6 +533,81 @@ function resetChat() {
 function readableReply(value) {
   return typeof value === 'string' && /[^\s\u200b-\u200d\u2060\ufeff]/u.test(value);
 }
+// Restricted Markdown for assistant text. Emit only fixed tags, never raw HTML,
+// links or media from a reply. User messages always take the plain-text path.
+function inlineReply(text, depth = 0) {
+  if (depth >= 3) return escapeHtml(text);
+  const spans = /(\*\*|==|__|`)(.+?)\1/g;
+  let html = '', cursor = 0;
+  for (const match of text.matchAll(spans)) {
+    const [,marker,body] = match;
+    const tag = marker === '==' ? 'mark' : marker === '`' ? 'code' : 'strong';
+    html += escapeHtml(text.slice(cursor,match.index));
+    html += `<${tag}>${tag === 'code' ? escapeHtml(body) : inlineReply(body,depth+1)}</${tag}>`;
+    cursor = match.index + match[0].length;
+  }
+  return html + escapeHtml(text.slice(cursor));
+}
+
+function formatReply(content) {
+  const lines = content.replace(/\r\n?/g,'\n').split('\n');
+  const blocks = [];
+  const cells = line => line.trim().replace(/^\||\|$/g,'').split('|').map(s => s.trim());
+  const listItem = /^(\s*)([-*+•]|\d{1,3}[.、)])\s+(.+)$/;
+  let i = 0;
+  function readList(indent, numbered, depth = 0) {
+    const tag = numbered ? 'ol' : 'ul';
+    let html = '<'+tag+'>';
+    while (i < lines.length) {
+      const item = listItem.exec(lines[i]);
+      if (!item || item[1].length !== indent || /^\d/.test(item[2]) !== numbered) break;
+      html += '<li>'+inlineReply(item[3]);
+      i++;
+      // A blank line between steps should not restart numbering.
+      while (i < lines.length && !lines[i].trim()) i++;
+      const child = listItem.exec(lines[i] || '');
+      if (child && child[1].length > indent && depth < 3) {
+        html += readList(child[1].length,/^\d/.test(child[2]),depth+1);
+      }
+      html += '</li>';
+    }
+    return html+'</'+tag+'>';
+  }
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) { i++; continue; }
+    const item = listItem.exec(lines[i]);
+    if (item) {
+      blocks.push(readList(item[1].length,/^\d/.test(item[2])));
+      continue;
+    }
+    if (line.includes('|') && lines[i+1]?.includes('|')) {
+      const headers = cells(line);
+      const rule = cells(lines[i+1]);
+      if (headers.length >= 2 && headers.length === rule.length && rule.every(s => /^:?-{2,}:?$/.test(s))) {
+        i += 2;
+        const head = headers.map(text => '<th scope="col">'+inlineReply(text)+'</th>').join('');
+        const rows = [];
+        while (lines[i]?.includes('|')) {
+          const row = cells(lines[i]);
+          if (row.length !== headers.length) break;
+          rows.push('<tr>'+row.map(text => '<td>'+inlineReply(text)+'</td>').join('')+'</tr>');
+          i++;
+        }
+        blocks.push(`<div class="reply-table" role="region" aria-label="回答表格" tabindex="0"><table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
+        continue;
+      }
+    }
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    if (heading) blocks.push('<h3>'+inlineReply(heading[1])+'</h3>');
+    else if (line.startsWith('> ')) blocks.push('<blockquote>'+inlineReply(line.slice(2))+'</blockquote>');
+    else if (/^(-{3,}|\*{3,})$/.test(line)) blocks.push('<hr>');
+    else blocks.push('<p>'+inlineReply(line)+'</p>');
+    i++;
+  }
+  return blocks.join('');
+}
+
 function renderMessages() {
   const container = $('#messages');
   container.innerHTML = `
@@ -557,14 +633,19 @@ function renderMessages() {
       </div>` : '';
     wrapper.innerHTML = `${message.role === 'assistant' ? `<span class="message-avatar">${icon('spark')}</span>` : ''}
       <div class="message-body">
-        <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : escapeHtml(content)}</div>
+        <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : message.role === 'assistant' ? formatReply(content) : escapeHtml(content)}</div>
         ${missing && message.turnId && !message.record ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
         ${parsed}
         <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
     container.appendChild(wrapper);
   }
-  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+  requestAnimationFrame(() => {
+    const last = container.lastElementChild;
+    // Keep the first line of a long answer in view without scrolling the page.
+    const start = last.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 14;
+    container.scrollTop = last.offsetHeight > container.clientHeight - 28 ? Math.max(0,start) : container.scrollHeight;
+  });
 }
 
 function pushMessage(role, content, extra = {}) {
@@ -601,10 +682,11 @@ function selectThread(id) {
 
 async function sendMessage(raw) {
   const text = raw.trim();
-  if (!text && state.voice) return stopVoice();
+  if (state.voice) cancelVoice();
   if (!text || state.sending || !state.babyId) return;
   if (!navigator.onLine) return toast('当前离线，联网后再发送');
-  cancelVoice();
+  $('#chat-input').blur();
+  showVoice();
   state.sending = true;
   $('.composer-button.send').disabled = true;
   const turn = state.retryTurn?.text === text ? state.retryTurn : { id:crypto.randomUUID(), threadId:state.thread, text };
@@ -922,77 +1004,75 @@ function setChatInput(text) {
   input.scrollTop = input.scrollHeight;
 }
 
-function showVoice(message = '', offerKeyboard = false) {
+function showVoice(message = '') {
   const button = $('#voice-button');
   const phase = state.voice?.phase;
-  const active = !!phase;
   button.dataset.phase = phase || 'idle';
   button.classList.toggle('listening',phase === 'listening');
-  button.setAttribute('aria-pressed',String(active));
-  button.title = phase === 'starting' ? '取消启动' : active ? '停止语音输入' : '语音输入';
-  button.setAttribute('aria-label',button.title);
+  button.setAttribute('aria-pressed',String(!!phase));
+  $('span',button).textContent = phase === 'starting' ? '启动中…' : phase ? '松开结束' : '按住说话';
   $('#voice-status').textContent = message;
-  $('#voice-keyboard').classList.toggle('hidden',!offerKeyboard);
   $('#voice-panel').classList.toggle('hidden',!message);
 }
 
-function cancelVoice(message = '', offerKeyboard = false) {
+function abortRecognition(recognition) {
+  // Do not wait for final decoding. The draft already contains the last interim result.
+  try { recognition.abort(); }
+  catch { try { recognition.stop(); } catch {} }
+}
+
+function cancelVoice(message = '') {
   const voice = state.voice;
-  state.voice = null; // Ignore late callbacks, including synchronous abort events.
+  state.voice = null; // Invalidate callbacks before abort(), which can fire end synchronously.
   if (voice) {
     clearTimeout(voice.timer);
-    try { voice.recognition.abort(); } catch {}
+    abortRecognition(voice.recognition);
+    const button = $('#voice-button');
+    if (voice.pointerId != null && button.hasPointerCapture(voice.pointerId)) {
+      button.releasePointerCapture(voice.pointerId);
+    }
   }
-  showVoice(message,offerKeyboard);
+  showVoice(message);
 }
 
-function stopVoice() {
+function releaseVoice() {
   const voice = state.voice;
-  if (!voice || voice.phase === 'stopping') return;
-  if (voice.phase === 'starting') return cancelVoice();
-  voice.phase = 'stopping';
-  showVoice('正在整理语音…');
-  clearTimeout(voice.timer);
-  // Some devices omit the end event. Keep any partial transcript and unlock the mic.
-  voice.timer = setTimeout(() => {
-    if (voice === state.voice) cancelVoice(voice.heard ? '' : '没听清，请再点话筒试试',!voice.heard);
-  },2500);
-  try { voice.recognition.stop(); }
-  catch { cancelVoice('语音已停止，可再次点击话筒',true); }
+  if (!voice) return;
+  cancelVoice(voice.heard ? '' : voice.phase === 'starting'
+    ? '请按住说话，看到文字后松开' : '没听清，请重新按住说话');
 }
 
-function toggleVoice() {
-  if (state.voice) return stopVoice();
+function startVoice(pointerId, bounds) {
+  if (state.voice || state.view !== 'agent' || document.hidden) return;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
-  if (!Recognition) {
-    input.focus();
-    showVoice('此浏览器不支持语音识别，请点键盘上的麦克风听写');
-    return;
-  }
+  input.blur();
+  if (!Recognition) return showVoice('此浏览器暂不支持网页语音识别');
   const initial = input.value.trimEnd();
   if (initial.length >= input.maxLength) return toast('输入已满，请先发送或删减文字');
-  input.blur();
   try {
     const recognition = new Recognition();
-    const voice = { recognition, phase:'starting', heard:false };
+    const voice = {recognition, pointerId, bounds, phase:'starting', heard:false};
     state.voice = voice;
-    showVoice('正在启动话筒…');
+    showVoice('正在启动话筒，请保持按住');
     recognition.lang = 'zh-CN';
     recognition.interimResults = true;
-    recognition.continuous = false;
+    recognition.continuous = true;
     const ready = () => {
-      if (state.voice !== voice || voice.phase !== 'starting') return;
+      // Permission can be granted after the press has ended. Stop that old session too.
+      if (state.voice !== voice) return abortRecognition(recognition);
+      if (voice.phase !== 'starting') return;
       clearTimeout(voice.timer);
       voice.phase = 'listening';
-      showVoice('正在听，再点一次话筒结束');
-      voice.timer = setTimeout(() => { if (state.voice === voice) stopVoice(); },45000);
+      showVoice('正在听，松开结束，确认后发送');
+      voice.timer = setTimeout(() => {
+        if (state.voice === voice) cancelVoice('本次语音已结束，已识别的文字会保留');
+      },45000);
     };
     recognition.onstart = recognition.onaudiostart = recognition.onspeechstart = ready;
     recognition.onresult = event => {
       if (state.voice !== voice) return;
       ready();
-      // Safari may expose an indexed result list without an iterator.
       const transcript = Array.from(event.results, r => r[0]?.transcript || '').join('').trim();
       if (!transcript) return;
       voice.heard = true;
@@ -1008,24 +1088,60 @@ function toggleVoice() {
         'service-not-allowed':'浏览器未启用语音识别',
         'audio-capture':'无法打开话筒，请检查是否被占用',
         'network':'语音识别网络异常，请稍后重试',
-        'no-speech':'没听到声音，请再点话筒试试',
+        'no-speech':'没听到声音，请重新按住说话',
         'language-not-supported':'此设备暂不支持中文语音识别',
       };
-      cancelVoice(errors[event.error] || '语音输入中断，请重试',true);
+      cancelVoice(errors[event.error] || '语音输入中断，请重新按住说话');
     };
-    recognition.onend = () => {
-      if (state.voice !== voice) return;
-      clearTimeout(voice.timer);
-      state.voice = null;
-      showVoice(voice.heard ? '' : '没听清，请再点话筒试试',!voice.heard);
-    };
+    recognition.onend = () => { if (state.voice === voice) releaseVoice(); };
     voice.timer = setTimeout(() => {
-      if (state.voice === voice) cancelVoice('话筒启动超时，请检查权限后重试',true);
+      if (state.voice === voice) cancelVoice('话筒启动超时，请检查权限后重试');
     },12000);
     recognition.start();
   } catch {
-    cancelVoice('语音启动失败，请重试或用键盘听写',true);
+    cancelVoice('语音启动失败，请重新按住说话');
   }
+}
+
+function bindHoldToTalk() {
+  const button = $('#voice-button');
+  button.addEventListener('contextmenu', event => event.preventDefault());
+  button.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary || state.voice) return;
+    event.preventDefault();
+    const bounds = button.getBoundingClientRect();
+    try { button.setPointerCapture(event.pointerId); } catch { /* Window events still handle release. */ }
+    startVoice(event.pointerId,bounds);
+  });
+  const releasePointer = event => {
+    if (state.voice?.pointerId === event.pointerId) releaseVoice();
+  };
+  window.addEventListener('pointerup',releasePointer,true);
+  window.addEventListener('pointercancel',releasePointer,true);
+  button.addEventListener('lostpointercapture',releasePointer);
+  window.addEventListener('pointermove',event => {
+    const voice = state.voice;
+    if (!voice || voice.pointerId !== event.pointerId) return;
+    // Use the original bounds: closing an onscreen keyboard can move the composer.
+    const {left,right,top,bottom} = voice.bounds;
+    if ((event.pointerType === 'mouse' && !event.buttons) || event.clientX < left || event.clientX > right ||
+        event.clientY < top || event.clientY > bottom) releaseVoice();
+  },true);
+  button.addEventListener('keydown',event => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!event.repeat) startVoice(null);
+  });
+  window.addEventListener('keyup',event => {
+    if (state.voice?.pointerId === null && (event.key === ' ' || event.key === 'Enter')) releaseVoice();
+  },true);
+  button.addEventListener('blur',() => { if (state.voice?.pointerId === null) cancelVoice(); });
+  $('#chat-input').addEventListener('focus',() => { if (state.voice) cancelVoice(); });
+  const interrupt = () => { if (state.voice) cancelVoice(); };
+  document.addEventListener('visibilitychange',() => { if (document.hidden) interrupt(); });
+  document.addEventListener('freeze',interrupt);
+  window.addEventListener('blur',interrupt);
+  window.addEventListener('pagehide',interrupt);
 }
 
 function bindEvents() {
@@ -1069,17 +1185,7 @@ function bindEvents() {
     }
   });
   $$('#quick-prompts button').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
-  $('#voice-button').addEventListener('pointerdown', event => {
-    // Keep the composer in place until click when the software keyboard is open.
-    if (document.activeElement === $('#chat-input')) event.preventDefault();
-  });
-  $('#voice-button').addEventListener('click', toggleVoice);
-  $('#voice-keyboard').onclick = () => {
-    cancelVoice('请点键盘上的麦克风听写，确认文字后发送');
-    $('#chat-input').focus();
-  };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelVoice(); });
-  window.addEventListener('pagehide', () => cancelVoice());
+  bindHoldToTalk();
   $('#previous-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), -1)); renderRecords(); });
   $('#next-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), 1)); renderRecords(); });
   $('#back-today').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });
@@ -1113,7 +1219,7 @@ function bindEvents() {
 
 function mobileApp() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-  if (navigator.standalone) document.documentElement.classList.add('installed');
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('installed');
   const online = () => {
     $('#network-warning').classList.toggle('hidden',navigator.onLine);
     if (navigator.onLine && !$('#retry').classList.contains('hidden')) loadData();
@@ -1123,16 +1229,42 @@ function mobileApp() {
   online();
   const viewport = window.visualViewport;
   if (!viewport) return;
+  const root = document.documentElement;
+  const input = $('#chat-input');
+  const phone = matchMedia('(max-width:700px)');
+  let frame;
   const resize = () => {
-    const typing = document.activeElement === $('#chat-input') && viewport.height < innerHeight - 100;
+    const typing = phone.matches && document.activeElement === input &&
+      viewport.scale === 1 && viewport.height < innerHeight - 100;
     document.body.classList.toggle('typing-chat',typing);
-    document.documentElement.style.setProperty('--visible-height',viewport.height+'px');
-    document.documentElement.style.setProperty('--visible-top',viewport.offsetTop+'px');
-    if (typing) $('#messages').scrollTop = $('#messages').scrollHeight;
+    if (typing) {
+      root.style.setProperty('--visible-height',viewport.height+'px');
+      root.style.setProperty('--visible-top',Math.max(0,viewport.offsetTop)+'px');
+      $('#messages').scrollTop = $('#messages').scrollHeight;
+    } else {
+      root.style.removeProperty('--visible-height');
+      root.style.removeProperty('--visible-top');
+      // iOS can leave the root scrolled after dismissing a keyboard. Only the
+      // inner views scroll in the mobile shell. Never reset a form or pinch zoom.
+      if (phone.matches && root.classList.contains('in-app') && viewport.scale === 1 &&
+          !document.querySelector('dialog[open]') && document.activeElement !== input &&
+          (window.scrollY || viewport.offsetTop)) window.scrollTo(0,0);
+    }
   };
-  viewport.addEventListener('resize',resize);
-  viewport.addEventListener('scroll',resize);
-  $('#chat-input').addEventListener('blur',resize);
+  const scheduleResize = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(resize);
+  };
+  viewport.addEventListener('resize',scheduleResize);
+  viewport.addEventListener('scroll',scheduleResize);
+  window.addEventListener('resize',scheduleResize);
+  window.addEventListener('pageshow',scheduleResize);
+  input.addEventListener('focus',scheduleResize);
+  input.addEventListener('blur',() => {
+    resize();
+    // Keyboard animations can finish after the last visualViewport event.
+    setTimeout(scheduleResize,350);
+  });
   window.addEventListener('resize',() => { if (state.view === 'analytics') renderAnalytics(); });
   resize();
 }
