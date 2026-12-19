@@ -1,0 +1,37 @@
+name: BabyRecord
+options:
+  bundleIdPrefix: com.wujianshi
+  deploymentTarget: "17.0"
+targets:
+  BabyRecord:
+    type: application
+    platform: iOS
+    sources:
+      - path: BabyRecord
+    info:
+      path: BabyRecord/Info.plist
+      properties:
+        CFBundleDisplayName: 宝宝成长记
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSMicrophoneUsageDescription: 点击语音输入时使用麦克风记录宝宝的日常。
+        NSSpeechRecognitionUsageDescription: 把口述内容转换为文字，由你确认后发送。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wujianshi.babyrecord
+        PRODUCT_NAME: 宝宝成长记
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  BabyRecord:
+    build:
+      targets:
+        BabyRecord: all
+    run:
+      config: Debug

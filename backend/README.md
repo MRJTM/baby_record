@@ -1,0 +1,33 @@
+# 宝宝成长记服务
+
+使用 Node.js 26，进入本目录后执行 `npm ci`、`npm run dev`。浏览器与 iOS 模拟器使用同一个地址 `http://127.0.0.1:18787`。仅监听本机回环地址。服务启动时既不读本地 JSON，也不会执行数据库迁移或生成演示记录。
+
+执行 `npm test` 可在指定数据库上验证账号、宝宝、记录与聊天隔离。测试创建的临时数据会在同一事务中回滚。
+
+## 配置
+
+- `.env` 为本机私有文件，配置项见 `.env.example`。已有配置时请保留原文件。
+- `BABY_DB_HOST` 使用目标项目的 Postgres 主机。通过 `supabase-ca.crt` 校验证书。服务只使用独立角色 `baby_record_api`，密码仅保存在后端。
+- `DEEPSEEK_API_KEY` 与 `DEEPSEEK_MODEL` 配置对话。只向模型传递当前宝宝的日龄、性别、当日统计、当前会话最近 5 轮和本次输入。不要在聊天中填写不必要的个人资料。模型不可用时会标示本地解析，仍须成功写入数据库才显示保存成功。
+
+## 账号和存储
+
+账号为 App 独立用户名，支持中文，长度 3–40 个字符，英文字母不区分大小写。密码长度 8–128 位，使用 Argon2id 加盐存储。采用 HttpOnly、SameSite=Strict 会话 Cookie，数据库只保存随机令牌的摘要，会话有效期 30 天。退出时撤销当前会话。当前版本没有邮件找回密码功能。
+
+查看表时在 Table Editor 选择 `baby_record`。本项目没有改动 public 业务表或 Supabase Auth。初始化 SQL 在 `../supabase/migrations/`，不要在已初始化的项目上重复执行。新环境需由数据库管理员单独为新建的专用角色启用 LOGIN 并设置随机密码。
+
+数据库事务用 `set_config(...,true)` 传入会话摘要，由 RLS 确定账号。宝宝、记录和聊天都关联账号，记录与聊天使用包含账号和宝宝的复合外键。每轮问答与解析出的记录在同一事务提交。用户撤销记录后，问答保留，关联解除。导入在事务内消费一次性导入码并创建一份新档案，失败会回滚。
+
+## 接口
+
+前端同源请求带 `X-Baby-Client: 1`。登录后带 `X-Baby-Account`，服务端将它与会话确定的账号比较。写入采用 JSON。
+
+- `POST /api/register`、`POST /api/login`、`POST /api/logout`
+- `GET /api/session?baby=<id>` 查询本人档案、当前宝宝的记录与历史对话
+- `POST /api/babies`、`GET /api/babies/:id`、`PUT /api/babies/:id`
+- `POST /api/babies/:id/records`、`PUT /api/babies/:id/records/:record`、`DELETE /api/babies/:id/records/:record`
+- `POST /api/babies/:id/agent` 传入当前消息、会话 UUID 和本轮 UUID
+- `POST /api/import` 使用一次性导入码
+- `GET /api/health` 仅报告服务是否启动
+
+本地版仅供 Mac 调试。手机 PWA 使用 HTTPS 同源部署，无需签名。部署包、邀请码和密钥说明见 `../deploy/README.md`。公开推广前应增加分布式限流、账号恢复和正式的隐私告知。

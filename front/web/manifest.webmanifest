@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "宝宝成长记",
+  "short_name": "宝宝成长记",
+  "description": "和小漪聊一聊，记下宝宝的喂养、睡眠和日常。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fff8f8",
+  "theme_color": "#fff8f8",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

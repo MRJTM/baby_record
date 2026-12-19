@@ -1,0 +1,12 @@
+**/.env*
+**/node_modules/**
+**/build/**
+**/*.log
+data/**
+tmp/**
+front/ios/**
+front/web/assets/**
+supabase/**
+backend/tests/**
+backend/seed.js
+public/**

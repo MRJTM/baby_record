@@ -1,0 +1,19 @@
+{
+  "name": "baby-record-local-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "宝宝成长记：Supabase 多宝宝记录、账号会话与 DeepSeek 对话服务",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "seed": "node seed.js",
+    "test": "node --env-file=.env --test tests/*.test.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

@@ -1,0 +1,881 @@
+/* 宝宝成长记 · 账号与宝宝数据由服务端校验并存储。 */
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const pad = (number) => String(number).padStart(2, '0');
+const dayKey = (date = new Date()) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+const parseDate = (value) => new Date(value);
+const addDays = (date, amount) => {
+  const next = new Date(date);
+  next.setDate(next.getDate() + amount);
+  return next;
+};
+const escapeHtml = (value = '') => String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
+const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+const TYPE_META = {
+  feeding: { icon: '🍼', name: '喂养' },
+  sleep: { icon: '🌙', name: '睡眠' },
+  diaper: { icon: '🧷', name: '尿布' },
+  other: { icon: '📝', name: '其他' },
+};
+const state = {
+  records: [],
+  user: null, babies: [], babyId: null, profile: {}, turns: [],
+  view: 'agent',
+  selectedDate: dayKey(),
+  filter: 'all',
+  range: 7,
+  metric: 'milk',
+  formType: 'feeding',
+  model: null,
+  messages: [],
+  listening: false,
+};
+
+function formatTime(value) {
+  const date = parseDate(value);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function minutesOf(record, until = new Date()) {
+  if (!record.startAt) return 0;
+  const end = record.endAt ? parseDate(record.endAt) : until;
+  return Math.max(0, Math.round((end - parseDate(record.startAt)) / 60000));
+}
+
+function durationText(minutes, compact = false) {
+  const value = Math.max(0, Math.round(minutes));
+  if (value < 60) return compact ? `${value}分` : `${value} 分钟`;
+  const hours = Math.floor(value / 60);
+  const rest = value % 60;
+  if (compact) return rest ? `${hours}时${rest}分` : `${hours}小时`;
+  return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
+}
+
+function babyAge() {
+  const birth = new Date(`${state.profile.birthDate}T00:00:00`);
+  return Math.max(1, Math.floor((new Date() - birth) / 86400000) + 1);
+}
+
+function recordsOn(date) {
+  return state.records.filter((record) => record.startAt?.slice(0, 10) === date);
+}
+
+function todayRecords() {
+  return recordsOn(dayKey());
+}
+
+function summaryFor(date) {
+  const records = recordsOn(date);
+  const feeds = records.filter((record) => record.type === 'feeding');
+  const sleeps = records.filter((record) => record.type === 'sleep');
+  return {
+    feedCount: feeds.length,
+    breastCount: feeds.filter((record) => record.feedingMethod === 'breast').length,
+    bottleCount: feeds.filter((record) => record.feedingMethod === 'bottle').length,
+    milk: feeds.reduce((sum, record) => sum + (Number(record.amountMl) || 0), 0),
+    sleepMinutes: sleeps.reduce((sum, record) => sum + minutesOf(record), 0),
+    diaperCount: records.filter((record) => record.type === 'diaper').length,
+    ongoing: records.find((record) => !record.endAt) || null,
+    lastFeed: [...feeds].sort((a, b) => b.startAt.localeCompare(a.startAt))[0] || null,
+  };
+}
+
+function recordDisplay(record) {
+  const duration = minutesOf(record);
+  if (record.type === 'feeding') {
+    const breast = record.feedingMethod === 'breast';
+    return {
+      title: breast ? '母乳亲喂' : '瓶喂',
+      value: breast || !record.amountMl ? durationText(duration, true) : `${record.amountMl} ml`,
+      subtitle: breast ? '亲喂' : '奶量',
+      detail: `${breast ? ({ left: '左侧', right: '右侧', both: '两侧' }[record.side] || '亲喂') : `${record.amountMl || '未记'} 毫升`} · ${formatTime(record.startAt)}${record.endAt ? `–${formatTime(record.endAt)}` : ' 开始'}${record.note ? ` · ${record.note}` : ''}`,
+    };
+  }
+  if (record.type === 'sleep') {
+    return {
+      title: record.endAt ? (record.note || '睡觉') : '正在睡觉',
+      value: durationText(duration, true),
+      subtitle: record.endAt ? '睡眠时长' : '已经睡了',
+      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.source === 'agent' ? ' · 小漪记录' : ''}`,
+    };
+  }
+  if (record.type === 'diaper') {
+    const label = { wet: '小便', dirty: '大便', mixed: '大小便' }[record.diaperKind] || '换尿布';
+    return { title: label, value: '已记录', subtitle: '尿布', detail: `${formatTime(record.startAt)}${record.note ? ` · ${record.note}` : ''}` };
+  }
+  return { title: record.note || '其他记录', value: '已记录', subtitle: '其他', detail: formatTime(record.startAt) };
+}
+
+async function request(path, options = {}) {
+  const headers = { 'Content-Type':'application/json', 'X-Baby-Client':'1' };
+  if (state.user) headers['X-Baby-Account'] = state.user.id;
+  let response;
+  try {
+    response = await fetch('/api'+path, { ...options, headers, cache:'no-store' });
+  } catch { throw new Error('网络连接中断，请检查网络后重试'); }
+  const data = await response.json().catch(() => { throw new Error('暂时无法连接成长记，请稍后重试'); });
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/login') {
+      if (state.user) location.reload();
+      else if (path === '/session') return { user:null };
+    }
+    throw new Error(data.error || '请求未完成');
+  }
+  return data;
+}
+const write = (path, body, method='POST') => request(path,{ method, body:JSON.stringify(body) });
+const babyPath = () => '/babies/'+state.babyId;
+
+function gate(page) {
+  $$('.gate-inner > section').forEach(section => section.classList.toggle('hidden', section.id !== page));
+  $('#gate').classList.toggle('hidden', !page);
+  $('.app-shell').classList.toggle('hidden', !!page);
+  window.scrollTo(0,0);
+}
+function authMode(register) {
+  state.register = register;
+  const needsInvite = register && state.inviteRequired;
+  $('#invite-row').classList.toggle('hidden', !needsInvite);
+  $('#invite').required = !!needsInvite;
+  $('#register-mode').setAttribute('aria-pressed',register);
+  $('#login-mode').setAttribute('aria-pressed',!register);
+  $('#auth-submit').textContent = register ? '注册并登录' : '登录';
+  $('#username').placeholder = register ? '3–40 个字，支持中文' : '输入用户名';
+  $('#password').autocomplete = register ? 'new-password' : 'current-password';
+  $('#auth-form .error').textContent = '';
+}
+function showProfile(edit = false) {
+  $('#account').close();
+  state.editProfile = edit;
+  const profile = edit ? state.profile : {};
+  $('#baby-name').value = profile.name || '';
+  $('#birthday').value = profile.birthDate || '';
+  $('#birthday').max = dayKey();
+  $('#gender').value = profile.sex || '';
+  $('#profile-title').textContent = edit ? '编辑宝宝资料' : state.babyId ? '添加宝宝' : '认识一下宝宝';
+  $('#profile-subtitle').textContent = state.user.username+' · 每个宝宝的记录和对话单独保存。';
+  $('#profile-submit').textContent = edit ? '保存修改' : '创建宝宝档案';
+  $('#profile-back').textContent = state.babyId ? '返回' : '退出登录';
+  $('#profile-form .error').textContent = '';
+  $('#show-import').classList.toggle('hidden', !!state.babyId);
+  gate('profile-page');
+}
+function showImport() {
+  $('#account').close();
+  $('#import-form').reset();
+  $('#import-form .error').textContent = '';
+  $('#import-page > p').textContent = '旧资料将作为独立的宝宝档案加入账号「'+state.user.username+'」。导入码只能用一次。';
+  gate('import-page');
+}
+
+async function loadData(preferred = localStorage.getItem('baby_record_selected') || '') {
+  gate('gate-loading');
+  $('#retry').classList.add('hidden');
+  $('#loading-info').textContent = '正在同步账号与宝宝资料';
+  try {
+    const data = await request('/session?baby='+encodeURIComponent(preferred));
+    if (!data.user) { state.inviteRequired = data.inviteRequired; authMode(false); gate('auth'); return; }
+    state.user = data.user;
+    state.babies = data.babies;
+    state.model = data.model;
+    if (data.current) activateBaby(data.current);
+    else showProfile();
+  } catch (error) {
+    $('#loading-info').textContent = error.message;
+    $('#retry').classList.remove('hidden');
+  }
+}
+function activateBaby(baby) {
+  state.recognition?.abort();
+  Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
+    selectedDate:dayKey(), filter:'all', messages:[], retryTurn:null });
+  localStorage.setItem('baby_record_selected', baby.id);
+  localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
+  $('#chat-input').value = '';
+  $('#chat-input').style.height = 'auto';
+  $('#record-form').reset();
+  $('#account').close();
+  $('#account-name').textContent = state.user.username;
+  $('#baby-list').innerHTML = state.babies.map(item => `<button data-baby="${item.id}" class="${item.id === baby.id ? 'active' : ''}">
+    <span class="baby-icon">${escapeHtml([...item.profile.name][0])}</span>${escapeHtml(item.profile.name)}<small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
+  for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.textContent = [...baby.profile.name][0];
+  $('#baby-age').textContent = $('#mobile-baby-age').textContent = '出生第 '+babyAge()+' 天';
+  $('#baby-name-side').textContent = $('#mobile-baby-name').textContent = baby.profile.name;
+  $('#agent-status').innerHTML = '<i></i>' + (state.model ? 'DeepSeek' : '本地解析');
+  $('#storage-dot').classList.add('online');
+  $('#composer-note').textContent = state.model ? '对话由 DeepSeek 处理，记录同步至云端' : '本地解析，记录同步至云端';
+  gate(null);
+  switchView(location.hash.slice(1) || 'agent');
+  renderAll();
+  selectThread(baby.turns.at(-1)?.threadId);
+}
+
+async function signout() {
+  try {
+    await write('/logout',{});
+    accountsChannel?.postMessage('logout');
+    history.replaceState(null,'',location.pathname);
+    location.reload();
+  } catch (err) {
+    ($('#account').open ? $('#account .error') : $('#profile-form .error')).textContent = err.message;
+  }
+}
+function bindForm(id, callback) {
+  $(id).addEventListener('submit',async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = $('button:not([type=button])',form);
+    if (submit.disabled) return;
+    const label = submit.textContent;
+    $('.error',form).textContent = '';
+    submit.textContent = '请稍候…';
+    $$('button',form.parentElement).forEach(button => button.disabled = true);
+    try { await callback(); }
+    catch (error) { $('.error',form).textContent = error.message; }
+    finally {
+      submit.textContent = label;
+      $$('button',form.parentElement).forEach(button => button.disabled = false);
+    }
+  });
+}
+const accountsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('baby-record-account') : null;
+if (accountsChannel) accountsChannel.onmessage = () => location.reload();
+function bindAccount() {
+  $$('[data-install]').forEach(button => button.onclick = () => $('#install').showModal());
+  $('#day-overview').onclick = () => {
+    state.selectedDate = dayKey();
+    state.filter = 'all';
+    switchView('records');
+  };
+  $('#retry').onclick = () => loadData();
+  $('#login-mode').onclick = () => authMode(false);
+  $('#register-mode').onclick = () => authMode(true);
+  $('#reveal').onclick = () => {
+    const field = $('#password');
+    field.type = field.type === 'password' ? 'text' : 'password';
+    $('#reveal').textContent = field.type === 'text' ? '隐藏' : '显示';
+  };
+  bindForm('#auth-form',async () => {
+    const register = state.register;
+    const {user,model} = await write(register ? '/register' : '/login',{username:$('#username').value,password:$('#password').value,invite:register ? $('#invite').value.trim() : undefined});
+    $('#password').value = '';
+    $('#invite').value = '';
+    state.user = user;
+    state.model = model;
+    accountsChannel?.postMessage('login');
+    if (register) { state.babies=[]; showProfile(); }
+    else await loadData(localStorage.getItem('baby_record_selected_'+user.id) || '');
+  });
+  bindForm('#profile-form',async () => {
+    const editing = state.editProfile;
+    const updated = await write(editing ? babyPath() : '/babies',{
+      name:$('#baby-name').value, birthDate:$('#birthday').value, sex:$('#gender').value,
+    }, editing ? 'PUT' : 'POST');
+    if (editing) state.babies = state.babies.map(b => b.id === updated.id ? updated : b);
+    else state.babies.push(updated);
+    activateBaby({...updated,records:editing ? state.records : [],turns:editing ? state.turns : []});
+  });
+  bindForm('#import-form',async () => {
+    const result = await write('/import',{code:$('#import-code').value.trim()});
+    $('#import-code').value = '';
+    await loadData(result.id);
+    toast('已导入 '+result.count+' 条记录');
+  });
+  $('#cancel-import').onclick = () => state.babyId ? gate(null) : showProfile();
+  $('#show-import').onclick = $('#import-old').onclick = showImport;
+  $('#profile-back').onclick = () => state.babyId ? gate(null) : signout();
+  $('#edit-baby').onclick = () => showProfile(true);
+  $('#add-baby').onclick = () => showProfile(false);
+  $('#signout').onclick = signout;
+  $$('[data-close]').forEach(el => el.onclick=() => el.closest('dialog').close());
+  $$('[data-account]').forEach(el => el.onclick=() => {
+    if (state.sending || state.saving) return toast('正在保存，请稍候');
+    $('#account .error').textContent = '';
+    $('#account').showModal();
+  });
+  $('#baby-list').onclick = async event => {
+    const id = event.target.closest('[data-baby]')?.dataset.baby;
+    if (!id) return;
+    $('#account').close();
+    if (id !== state.babyId) await loadData(id);
+  };
+  $('#show-history').onclick = () => $('#history').showModal();
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-thread]');
+    if (!button || state.sending) return;
+    $('#history').close();
+    switchView('agent');
+    selectThread(button.dataset.thread);
+  });
+  window.addEventListener('pageshow',event => { if (event.persisted) location.reload(); });
+}
+
+async function persistRecord(record, editingId) {
+  const path = babyPath()+'/records'+(editingId ? '/'+editingId : '');
+  const saved = await write(path,record,editingId ? 'PUT' : 'POST');
+  updateRecord(saved);
+  return saved;
+}
+function updateRecord(saved) {
+  state.records = state.records.filter(record => record.id !== saved.id).concat(saved);
+  state.records.sort((a,b) => a.startAt.localeCompare(b.startAt));
+  for (const m of state.messages) if (m.record?.id === saved.id) m.record = saved;
+  renderAll();
+  renderMessages();
+}
+async function removeRecord(id) {
+  const baby = state.babyId;
+  await write(babyPath()+'/records/'+id,{},'DELETE');
+  if (baby !== state.babyId) return;
+  state.records = state.records.filter(record => record.id !== id);
+  for (const m of state.messages) {
+    if (m.record?.id === id) {
+      m.record = null;
+      m.content += '\n这条记录已删除。';
+    }
+  }
+  renderAll();
+  renderMessages();
+}
+
+/* ================= 视图切换 ================= */
+const VIEW_COPY = {
+  agent: ['小漪助手', '说一声，就记好了'],
+  records: ['日常记录', '每一个吃睡瞬间，都能补记和修改'],
+  analytics: ['数据分析', '从连续记录里看见宝宝的节奏'],
+};
+
+function switchView(view) {
+  if (!VIEW_COPY[view]) return;
+  state.view = view;
+  document.body.classList.toggle('chat-open', view === 'agent');
+  if (view !== 'agent') $('#chat-input').blur();
+  $$('.view').forEach((element) => element.classList.toggle('active', element.id === `view-${view}`));
+  $$('[data-view]').forEach((button) => button.classList.toggle('active', button.dataset.view === view));
+  $('#view-title').textContent = VIEW_COPY[view][0];
+  $('#view-subtitle').textContent = VIEW_COPY[view][1];
+  if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
+  if (view === 'analytics') renderAnalytics();
+  if (view === 'records') renderRecords();
+}
+
+/* ================= Agent 对话 ================= */
+function resetChat() {
+  const hour = new Date().getHours();
+  const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+  const summary = summaryFor(dayKey());
+  state.messages = [{
+    role: 'assistant',
+    content: `${greeting}，我是小漪。\n${state.profile.name}今天已记录 ${summary.feedCount} 次喂养、${durationText(summary.sleepMinutes)}睡眠。你可以直接说「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
+    time: new Date(),
+  }];
+  renderMessages();
+}
+
+function renderMessages() {
+  const container = $('#messages');
+  container.innerHTML = `
+    <div class="welcome-block">
+      <span class="eyebrow">${icon('spark')}懂记录，也懂你的手忙脚乱</span>
+      <h2>今天，宝宝怎么样？</h2>
+      <p>喂奶时不用腾出手打字。说一句，我帮你整理成记录；坚持几天后，我们也能一起看见宝宝自己的节奏。</p>
+    </div>`;
+  for (const message of state.messages) {
+    const wrapper = document.createElement('div');
+    wrapper.className = `message ${message.role}${message.loading ? ' loading' : ''}`;
+    const parsed = message.record ? `
+      <div class="parsed-record">
+        <div class="parsed-record-head">${icon('check')}已整理并保存这条记录</div>
+        <div class="parsed-record-grid">
+          <div><small>事项</small><strong>${escapeHtml(recordDisplay(message.record).title)}</strong></div>
+          <div><small>开始</small><strong>${formatTime(message.record.startAt)}</strong></div>
+          <div><small>${message.record.type === 'feeding' && message.record.amountMl ? '奶量' : '时长'}</small><strong>${message.record.type === 'feeding' && message.record.amountMl ? `${message.record.amountMl} ml` : durationText(minutesOf(message.record), true)}</strong></div>
+        </div>
+        <div class="parsed-record-actions"><button data-open-record="${escapeHtml(message.record.id)}">查看记录</button><button class="undo" data-undo-record="${escapeHtml(message.record.id)}">撤销这条</button></div>
+      </div>` : '';
+    wrapper.innerHTML = `${message.role === 'assistant' ? `<span class="message-avatar">${icon('spark')}</span>` : ''}
+      <div class="message-body">
+        <div class="message-content">${message.loading ? '<span class="typing"><i></i><i></i><i></i></span>' : escapeHtml(message.content)}</div>
+        ${parsed}
+        <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
+      </div>`;
+    container.appendChild(wrapper);
+  }
+  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+}
+
+function pushMessage(role, content, extra = {}) {
+  state.messages.push({ role, content, time: new Date(), ...extra });
+  renderMessages();
+}
+
+function renderThreads() {
+  const threads = new Map();
+  for (const turn of state.turns) {
+    const title = threads.get(turn.threadId)?.title || turn.question;
+    threads.delete(turn.threadId);
+    threads.set(turn.threadId,{title,time:turn.time});
+  }
+  const html = [...threads.entries()].reverse().map(([id,item]) =>
+    `<button class="conversation ${id === state.thread ? 'active' : ''}" data-thread="${id}"><span>${escapeHtml(item.title)}</span><small>${dayKey(new Date(item.time))} · ${formatTime(item.time)}</small></button>`
+  ).join('') || '<p class="history-empty">还没有历史对话</p>';
+  $('#side-threads').innerHTML = $('#thread-list').innerHTML = html;
+}
+function selectThread(id) {
+  if (state.sending) return toast('小漪正在回复，请稍候');
+  state.thread = id || crypto.randomUUID();
+  state.retryTurn = null;
+  $('#chat-input').value = '';
+  state.messages = state.turns.filter(turn => turn.threadId === id).flatMap(turn => [
+    {role:'user',content:turn.question,time:turn.time},
+    {role:'assistant',content:turn.reply,time:turn.time,record:state.records.find(record => record.id === turn.recordId)},
+  ]);
+  if (!state.messages.length) resetChat();
+  else renderMessages();
+  renderThreads();
+}
+
+async function sendMessage(raw) {
+  const text = raw.trim();
+  if (!text || state.sending || !state.babyId) return;
+  if (!navigator.onLine) return toast('当前离线，联网后再发送');
+  state.sending = true;
+  $('.composer-button.send').disabled = true;
+  const turn = state.retryTurn?.text === text ? state.retryTurn : { id:crypto.randomUUID(), threadId:state.thread, text };
+  const input = $('#chat-input');
+  input.value = '';
+  input.style.height = 'auto';
+  const prior = state.messages.slice();
+  pushMessage('user',text);
+  pushMessage('assistant','',{loading:true});
+  try {
+    const result = await write(babyPath()+'/agent',turn);
+    state.retryTurn = null;
+    state.turns.push(result);
+    if (result.engine) $('#agent-status').innerHTML = '<i></i>' + (result.engine === 'deepseek' ? 'DeepSeek' : '本地解析');
+    state.messages.pop();
+    if (result.record) updateRecord(result.record);
+    pushMessage('assistant',result.reply,{record:result.record});
+    renderThreads();
+  } catch (error) {
+    state.retryTurn = turn;
+    state.messages = prior;
+    renderMessages();
+    if (!input.value) input.value = text;
+    toast(error.message);
+  } finally { state.sending = false; $('.composer-button.send').disabled = false; }
+}
+
+/* ================= 首页右侧状态 ================= */
+function renderHomeRail() {
+  const summary = summaryFor(dayKey());
+  const ongoing = summary.ongoing;
+  const lastFeed = summary.lastFeed;
+  $('#day-overview').innerHTML = `<span class="day-caption">今日${icon('right')}</span>
+    <span>喂养<strong>${summary.feedCount}<small>次</small></strong></span>
+    <span>瓶喂<strong>${summary.milk}<small>ml</small></strong></span>
+    <span>睡眠<strong>${durationText(summary.sleepMinutes,true)}</strong></span>
+    <span>尿布<strong>${summary.diaperCount}<small>次</small></strong></span>`;
+  if (ongoing) {
+    const display = recordDisplay(ongoing);
+    $('#now-card').innerHTML = `<span class="now-label">${icon(ongoing.type === 'sleep' ? 'moon' : 'sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>${durationText(minutesOf(ongoing), true)}<small>${ongoing.type === 'sleep' ? '已经睡了' : '进行中'}</small></h2><p>${formatTime(ongoing.startAt)} 开始 · ${escapeHtml(display.title)}</p><div class="now-bottom"><span>不用一直盯着时间</span><strong>我帮你记着</strong></div>`;
+  } else if (lastFeed) {
+    const elapsed = Math.max(0, Math.round((Date.now() - parseDate(lastFeed.startAt)) / 60000));
+    $('#now-card').innerHTML = `<span class="now-label">${icon('sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>${durationText(elapsed, true)}<small>距上次吃奶</small></h2><p>上次 ${formatTime(lastFeed.startAt)} · ${escapeHtml(recordDisplay(lastFeed).title)}</p><div class="now-bottom"><span>下一次吃了什么</span><strong>直接告诉小漪</strong></div>`;
+  } else {
+    $('#now-card').innerHTML = `<span class="now-label">${icon('sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>开始记录<small>从今天第一口奶开始</small></h2><p>还没有今天的事件</p><div class="now-bottom"><span>说一句就好</span><strong>小漪帮你整理</strong></div>`;
+  }
+
+  $('#today-summary').innerHTML = `
+    <div class="summary-item"><span>喂养</span><strong>${summary.feedCount}<small>次</small></strong></div>
+    <div class="summary-item"><span>瓶喂奶量</span><strong>${summary.milk}<small>ml</small></strong></div>
+    <div class="summary-item"><span>睡眠</span><strong>${(summary.sleepMinutes / 60).toFixed(1)}<small>小时</small></strong></div>
+    <div class="summary-item"><span>尿布</span><strong>${summary.diaperCount}<small>次</small></strong></div>`;
+
+  if (ongoing?.type === 'sleep') {
+    const minutes = minutesOf(ongoing);
+    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>${minutes >= 90 ? '这次小睡有点长' : '小睡正在进行'}</strong><p>${minutes >= 90 ? `已经睡了 ${durationText(minutes)}。可以结合平时的作息和儿保建议，留意下一次喂养安排。` : `已经睡了 ${durationText(minutes)}。醒来后直接说「宝宝醒了」，就能补上结束时间。`}</p>`;
+  } else if (lastFeed) {
+    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>上次喂养已记下</strong><p>${formatTime(lastFeed.startAt)} ${escapeHtml(recordDisplay(lastFeed).title)}。下次留意宝宝自己的饥饿信号，不需要只按钟点喂。</p>`;
+  } else {
+    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>从第一条记录开始</strong><p>试着说「刚才瓶喂 120 毫升」，小漪会自动整理时间和奶量。</p>`;
+  }
+
+  const recent = [...todayRecords()].sort((a, b) => b.startAt.localeCompare(a.startAt)).slice(0, 4).reverse();
+  $('#rhythm-count').textContent = `${todayRecords().length} 条记录`;
+  $('#rhythm-list').innerHTML = recent.length ? recent.map((record) => {
+    const display = recordDisplay(record);
+    return `<div class="rhythm-item"><span class="rhythm-time">${formatTime(record.startAt)}</span><span class="rhythm-icon">${TYPE_META[record.type]?.icon || '📝'}</span><div class="rhythm-copy"><strong>${escapeHtml(display.title)}</strong><small>${escapeHtml(display.value)}${record.note && record.type !== 'sleep' ? ` · ${escapeHtml(record.note)}` : ''}</small></div></div>`;
+  }).join('') : '<div class="rhythm-copy"><small>今天还没有记录</small></div>';
+}
+
+/* ================= 记录页 ================= */
+function renderRecords() {
+  const date = new Date(`${state.selectedDate}T12:00:00`);
+  const isToday = state.selectedDate === dayKey();
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  $('#record-date-title').textContent = isToday ? '今天' : `${date.getMonth() + 1}月${date.getDate()}日`;
+  $('#record-date-full').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${weekdays[date.getDay()]}`;
+  $('#back-today').classList.toggle('hidden', isToday);
+  const summary = summaryFor(state.selectedDate);
+  $('#record-summary-strip').innerHTML = `
+    <div class="strip-item"><span>喂养次数</span><strong>${summary.feedCount} <small>次</small></strong></div>
+    <div class="strip-item"><span>瓶喂总量</span><strong>${summary.milk} <small>ml</small></strong></div>
+    <div class="strip-item"><span>睡眠总长</span><strong>${(summary.sleepMinutes / 60).toFixed(1)} <small>小时</small></strong></div>
+    <div class="strip-item"><span>尿布</span><strong>${summary.diaperCount} <small>次</small></strong></div>`;
+  $$('#record-filters button').forEach((button) => button.classList.toggle('active', button.dataset.filter === state.filter));
+
+  const records = recordsOn(state.selectedDate)
+    .filter((record) => state.filter === 'all' || record.type === state.filter)
+    .sort((a, b) => b.startAt.localeCompare(a.startAt));
+  const container = $('#records-timeline');
+  if (!records.length) {
+    container.innerHTML = `<div class="timeline-day-empty"><div class="empty-icon">🌱</div><h3>${state.filter === 'all' ? '这一天还没有记录' : '这一天没有这类记录'}</h3><p>手动补一条，或者回到首页告诉小漪。</p><button class="button primary" data-action="add-record">${icon('plus')}新增记录</button></div>`;
+    return;
+  }
+  container.innerHTML = records.map((record) => {
+    const display = recordDisplay(record);
+    return `<div class="record-row ${record.type}">
+      <div class="record-time"><strong>${formatTime(record.startAt)}</strong><small>${record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
+      <div class="record-line"><span class="record-dot"></span></div>
+      <button class="record-card" data-edit-record="${escapeHtml(record.id)}">
+        <span class="record-type-icon">${TYPE_META[record.type]?.icon || '📝'}</span>
+        <span class="record-main"><h3>${escapeHtml(display.title)}</h3><p>${escapeHtml(display.detail)}</p></span>
+        <span class="record-value"><strong>${escapeHtml(display.value)}</strong><small>${escapeHtml(display.subtitle)}</small></span>
+        <span class="record-edit">${icon('edit')}</span>
+      </button>
+    </div>`;
+  }).join('');
+}
+
+function setSegmented(selector, value) {
+  $$(selector + ' button').forEach((button) => button.classList.toggle('active', button.dataset.value === value || button.dataset.type === value));
+}
+
+function segmentedValue(selector) {
+  return $(selector + ' button.active')?.dataset.value || null;
+}
+
+function updateRecordForm() {
+  const type = state.formType;
+  $('#feeding-fields').classList.toggle('hidden', type !== 'feeding');
+  $('#diaper-fields').classList.toggle('hidden', type !== 'diaper');
+  $('#end-field').classList.toggle('hidden', type === 'diaper');
+  const method = segmentedValue('#feeding-method');
+  $('#amount-field').classList.toggle('hidden', method !== 'bottle');
+  $('#side-field').classList.toggle('hidden', method !== 'breast');
+  setSegmented('#record-type-picker', type);
+}
+
+function openRecordDialog(id = null) {
+  const dialog = $('#record-dialog');
+  const record = id ? state.records.find((item) => item.id === id) : null;
+  const now = new Date();
+  state.formType = record?.type || 'feeding';
+  $('#record-id').value = record?.id || '';
+  $('#dialog-title').textContent = record ? '编辑记录' : '新增记录';
+  $('#delete-record').classList.toggle('hidden', !record);
+  $('#delete-record').dataset.confirm = '';
+  $('#delete-record span').textContent = '删除';
+  const start = record ? parseDate(record.startAt) : now;
+  const end = record?.endAt ? parseDate(record.endAt) : null;
+  $('#field-date').value = record ? record.startAt.slice(0, 10) : state.selectedDate;
+  $('#field-start').value = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+  $('#field-end').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
+  $('#field-amount').value = record?.amountMl ?? '';
+  $('#field-side').value = record?.side || 'both';
+  $('#field-note').value = record?.note || '';
+  setSegmented('#feeding-method', record?.feedingMethod || 'breast');
+  setSegmented('#diaper-kind', record?.diaperKind || 'wet');
+  updateRecordForm();
+  dialog.showModal();
+}
+
+async function submitRecord(event) {
+  event.preventDefault();
+  const id = $('#record-id').value;
+  const date = $('#field-date').value;
+  const start = $('#field-start').value;
+  const end = $('#field-end').value;
+  const type = state.formType;
+  const existing = id ? state.records.find((record) => record.id === id) : null;
+  const record = {
+    ...existing,
+    type,
+    startAt: `${date}T${start}:00`,
+    endAt: type !== 'diaper' && end ? `${date}T${end}:00` : type === 'diaper' ? `${date}T${start}:00` : null,
+    feedingMethod: type === 'feeding' ? segmentedValue('#feeding-method') : null,
+    amountMl: type === 'feeding' && segmentedValue('#feeding-method') === 'bottle' && $('#field-amount').value !== '' ? Number($('#field-amount').value) : null,
+    side: type === 'feeding' && segmentedValue('#feeding-method') === 'breast' ? $('#field-side').value : null,
+    diaperKind: type === 'diaper' ? segmentedValue('#diaper-kind') : null,
+    note: $('#field-note').value.trim(),
+    source: existing?.source || 'manual',
+  };
+  if (record.endAt && parseDate(record.endAt) < parseDate(record.startAt)) {
+    record.endAt = `${dayKey(addDays(new Date(`${date}T12:00:00`), 1))}T${end}:00`;
+  }
+  if (state.saving) return;
+  state.saving = true;
+  const submit = $('#record-form button[type="submit"]');
+  submit.disabled = true;
+  try {
+    await persistRecord(record, id || null);
+    $('#record-dialog').close();
+    state.selectedDate = date;
+    renderRecords();
+    toast(id ? '记录已更新' : '已记下这一刻');
+  } catch (error) {
+    toast(error.message);
+  } finally { state.saving=false; submit.disabled=false; }
+}
+
+/* ================= 数据分析 ================= */
+function analyticsDays() {
+  const today = new Date();
+  return Array.from({ length: state.range }, (_, index) => addDays(today, index - state.range + 1));
+}
+
+function aggregateFor(date) {
+  const key = dayKey(date);
+  const summary = summaryFor(key);
+  const sleeps = recordsOn(key).filter((record) => record.type === 'sleep');
+  const nightMinutes = sleeps.filter((record) => {
+    const hour = parseDate(record.startAt).getHours();
+    return hour >= 19 || hour < 6;
+  }).reduce((sum, record) => sum + minutesOf(record), 0);
+  return { date, key, ...summary, nightMinutes, napMinutes: Math.max(0, summary.sleepMinutes - nightMinutes) };
+}
+
+function renderAnalytics() {
+  const days = analyticsDays();
+  const data = days.map(aggregateFor);
+  const totalMilk = data.reduce((sum, day) => sum + day.milk, 0);
+  const totalFeeds = data.reduce((sum, day) => sum + day.feedCount, 0);
+  const totalSleep = data.reduce((sum, day) => sum + day.sleepMinutes, 0);
+  const allSleeps = state.records.filter((record) => record.type === 'sleep' && days.some((day) => dayKey(day) === record.startAt.slice(0, 10)));
+  const longest = allSleeps.length ? Math.max(...allSleeps.map((record) => minutesOf(record))) : 0;
+  $('#metrics-grid').innerHTML = `
+    <div class="metric-card"><div class="metric-label"><span>日均瓶喂奶量</span><span>🍼</span></div><strong>${Math.round(totalMilk / state.range)}<small>ml / 天</small></strong><p>${state.range} 天共记录 ${totalMilk} ml</p></div>
+    <div class="metric-card amber"><div class="metric-label"><span>日均喂养次数</span><span>🥄</span></div><strong>${(totalFeeds / state.range).toFixed(1)}<small>次 / 天</small></strong><p>亲喂与瓶喂都计入</p></div>
+    <div class="metric-card sleep"><div class="metric-label"><span>日均睡眠</span><span>🌙</span></div><strong>${(totalSleep / state.range / 60).toFixed(1)}<small>小时 / 天</small></strong><p>包含夜间长睡和白天小睡</p></div>
+    <div class="metric-card green"><div class="metric-label"><span>最长一次睡眠</span><span>✨</span></div><strong>${(longest / 60).toFixed(1)}<small>小时</small></strong><p>当前统计范围内的单次记录</p></div>`;
+  renderTrend(data);
+  renderComposition(data, totalFeeds);
+  renderSleepDistribution(data.slice(-7));
+}
+
+function niceMax(value) {
+  if (value <= 0) return 1;
+  const power = 10 ** Math.floor(Math.log10(value));
+  return Math.ceil(value / power * 2) / 2 * power;
+}
+
+function renderTrend(data) {
+  const config = {
+    milk: { caption: '瓶喂奶量，不含无法量化的母乳亲喂', unit: 'ml', color: '#F2557C', value: (day) => day.milk },
+    feeds: { caption: '母乳亲喂与瓶喂的每日总次数', unit: '次', color: '#E89A55', value: (day) => day.feedCount },
+    sleep: { caption: '夜间长睡与白天小睡的每日总时长', unit: '小时', color: '#7569D8', value: (day) => Number((day.sleepMinutes / 60).toFixed(1)) },
+  }[state.metric];
+  $('#trend-caption').textContent = config.caption;
+  $$('#metric-switch button').forEach((button) => button.classList.toggle('active', button.dataset.metric === state.metric));
+  $$('#range-switch button').forEach((button) => button.classList.toggle('active', Number(button.dataset.range) === state.range));
+  const values = data.map(config.value);
+  const max = niceMax(Math.max(...values));
+  const chartWidth = matchMedia('(max-width: 700px)').matches ? Math.max(318,$('#trend-chart').clientWidth) : 760;
+  const left = 42, right = chartWidth - 22, top = 18, bottom = 208;
+  const width = right - left, height = bottom - top;
+  const x = (index) => left + (data.length === 1 ? width / 2 : index * width / (data.length - 1));
+  const y = (value) => top + (max - value) / max * height;
+  const points = values.map((value, index) => [x(index), y(value)]);
+  const line = points.map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`).join(' ');
+  const area = `${line} L${points.at(-1)[0]},${bottom} L${points[0][0]},${bottom} Z`;
+  const grid = Array.from({ length: 5 }, (_, index) => {
+    const gy = top + index * height / 4;
+    const label = max - index * max / 4;
+    return `<line class="chart-grid" x1="${left}" y1="${gy}" x2="${right}" y2="${gy}"/><text class="chart-axis-label" x="${left - 9}" y="${gy + 3}" text-anchor="end">${label >= 10 ? Math.round(label) : label.toFixed(1)}</text>`;
+  }).join('');
+  const labelStep = data.length > 20 ? 5 : data.length > 7 ? 2 : 1;
+  const xLabels = data.map((day, index) => {
+    if (index !== data.length - 1 && (index % labelStep !== 0 || data.length - 1 - index < labelStep * .7)) return '';
+    return `<text class="chart-axis-label" x="${x(index)}" y="235" text-anchor="middle">${day.date.getMonth() + 1}/${day.date.getDate()}</text>`;
+  }).join('');
+  const circles = points.map(([px, py], index) => `<circle class="chart-point" cx="${px}" cy="${py}" r="3.5" style="stroke:${config.color}"><title>${data[index].date.getMonth() + 1}月${data[index].date.getDate()}日：${values[index]} ${config.unit}</title></circle>`).join('');
+  $('#trend-chart').innerHTML = `<svg viewBox="0 0 ${chartWidth} 250" role="img" aria-label="${config.caption}"><defs><linearGradient id="chart-gradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${config.color}" stop-opacity=".2"/><stop offset="100%" stop-color="${config.color}" stop-opacity=".01"/></linearGradient></defs>${grid}${xLabels}<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}" style="stroke:${config.color}"/>${circles}</svg>`;
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const average = total / values.length;
+  $('#chart-legend').innerHTML = `<span>日均 <strong>${average.toFixed(1)} ${config.unit}</strong></span><span>最高 <strong>${Math.max(...values)} ${config.unit}</strong> · ${data[values.indexOf(Math.max(...values))].date.getMonth() + 1}月${data[values.indexOf(Math.max(...values))].date.getDate()}日</span>`;
+}
+
+function renderComposition(data, totalFeeds) {
+  const breast = data.reduce((sum, day) => sum + day.breastCount, 0);
+  const bottle = data.reduce((sum, day) => sum + day.bottleCount, 0);
+  const milk = data.reduce((sum, day) => sum + day.milk, 0);
+  const breastPercent = totalFeeds ? breast / totalFeeds * 100 : 0;
+  $('#feeding-composition').innerHTML = `
+    <div class="composition-total"><strong>${totalFeeds}</strong><span>次喂养 · 近 ${state.range} 天</span></div>
+    <div class="composition-bar"><span class="breast" style="width:${breastPercent}%"></span><span class="bottle" style="width:${100 - breastPercent}%"></span></div>
+    <div class="composition-legend"><div class="breast"><span><i></i>母乳亲喂</span><strong>${breast} 次 · ${Math.round(breastPercent)}%</strong></div><div class="bottle"><span><i></i>瓶喂</span><strong>${bottle} 次 · ${milk} ml</strong></div></div>`;
+}
+
+function renderSleepDistribution(data) {
+  const max = Math.max(1, ...data.map((day) => day.sleepMinutes));
+  const week = ['日', '一', '二', '三', '四', '五', '六'];
+  $('#sleep-distribution').innerHTML = `<div class="sleep-bars">${data.map((day) => {
+    const nightHeight = day.nightMinutes / max * 100;
+    const napHeight = day.napMinutes / max * 100;
+    return `<div class="sleep-bar-item"><span class="sleep-bar-value">${(day.sleepMinutes / 60).toFixed(1)}h</span><div class="sleep-bar-track" title="${day.key}：夜间 ${(day.nightMinutes / 60).toFixed(1)} 小时，白天 ${(day.napMinutes / 60).toFixed(1)} 小时"><span class="sleep-bar-night" style="height:${nightHeight}%"></span><span class="sleep-bar-nap" style="height:${napHeight}%"></span></div><small>${dayKey() === day.key ? '今天' : `周${week[day.date.getDay()]}`}</small></div>`;
+  }).join('')}</div><div class="sleep-legend"><span><i></i>夜间长睡</span><span><i></i>白天小睡</span></div>`;
+}
+
+function renderAll() {
+  renderHomeRail();
+  renderRecords();
+  renderAnalytics();
+}
+
+/* ================= 语音、提示与事件绑定 ================= */
+function toast(message) {
+  const element = document.createElement('div');
+  element.className = 'toast';
+  element.innerHTML = `${icon('check')}<span>${escapeHtml(message)}</span>`;
+  $('#toast-region').appendChild(element);
+  setTimeout(() => element.remove(), 2800);
+}
+
+function toggleVoice() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    $('#chat-input').focus();
+    toast('请点键盘上的麦克风，用系统听写输入');
+    return;
+  }
+  if (state.listening) {
+    state.recognition?.stop();
+    return;
+  }
+  const recognition = new Recognition();
+  state.recognition = recognition;
+  recognition.lang = 'zh-CN';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  const initial = $('#chat-input').value;
+  recognition.onstart = () => {
+    state.listening = true;
+    $('#voice-button').classList.add('listening');
+    $('#composer-note').textContent = '正在听，请自然地说…';
+  };
+  recognition.onresult = (event) => {
+    const transcript = [...event.results].map((result) => result[0].transcript).join('');
+    $('#chat-input').value = `${initial}${initial ? '，' : ''}${transcript}`;
+  };
+  recognition.onerror = (event) => {
+    if (event.error !== 'aborted') toast(event.error === 'not-allowed' ? '请允许浏览器使用麦克风' : '没有听清，请再试一次');
+  };
+  recognition.onend = () => {
+    state.listening = false;
+    $('#voice-button').classList.remove('listening');
+    $('#composer-note').textContent = '确认识别文字后，点击发送即可记录';
+    $('#chat-input').focus();
+  };
+  recognition.start();
+}
+
+function bindEvents() {
+  $$('[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
+  $$('[data-view-jump]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.viewJump)));
+  document.addEventListener('click', (event) => {
+    const add = event.target.closest('[data-action="add-record"]');
+    if (add) openRecordDialog();
+    const edit = event.target.closest('[data-edit-record], [data-open-record]');
+    if (edit) {
+      switchView('records');
+      openRecordDialog(edit.dataset.editRecord || edit.dataset.openRecord);
+    }
+    const undo = event.target.closest('[data-undo-record]');
+    if (undo) {
+      removeRecord(undo.dataset.undoRecord).then(() => {
+        toast('这条记录已撤销');
+      }).catch((error) => toast(error.message));
+    }
+  });
+  $('#new-chat').onclick = () => selectThread();
+  $('#new-chat-side').onclick = () => { switchView('agent'); selectThread(); };
+  $('#chat-form').addEventListener('submit', (event) => { event.preventDefault(); sendMessage($('#chat-input').value); });
+  $('#chat-input').addEventListener('input', (event) => {
+    event.target.style.height = 'auto';
+    event.target.style.height = `${Math.min(event.target.scrollHeight, 110)}px`;
+  });
+  $('#chat-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      sendMessage(event.target.value);
+    }
+  });
+  $$('#quick-prompts button').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
+  $('#voice-button').addEventListener('click', toggleVoice);
+  $('#previous-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), -1)); renderRecords(); });
+  $('#next-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), 1)); renderRecords(); });
+  $('#back-today').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });
+  $('#date-display').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });
+  $$('#record-filters button').forEach((button) => button.addEventListener('click', () => { state.filter = button.dataset.filter; renderRecords(); }));
+  $$('#range-switch button').forEach((button) => button.addEventListener('click', () => { state.range = Number(button.dataset.range); renderAnalytics(); }));
+  $$('#metric-switch button').forEach((button) => button.addEventListener('click', () => { state.metric = button.dataset.metric; renderAnalytics(); }));
+  $$('#record-type-picker button').forEach((button) => button.addEventListener('click', () => { state.formType = button.dataset.type; updateRecordForm(); }));
+  $$('#feeding-method button').forEach((button) => button.addEventListener('click', () => { setSegmented('#feeding-method', button.dataset.value); updateRecordForm(); }));
+  $$('#diaper-kind button').forEach((button) => button.addEventListener('click', () => setSegmented('#diaper-kind', button.dataset.value)));
+  $('#record-form').addEventListener('submit', submitRecord);
+  ['#close-dialog', '#cancel-record'].forEach((selector) => $(selector).addEventListener('click', () => $('#record-dialog').close()));
+  $('#record-dialog').addEventListener('click', (event) => { if (event.target === $('#record-dialog')) $('#record-dialog').close(); });
+  $('#delete-record').addEventListener('click', async () => {
+    const button = $('#delete-record');
+    if (!button.dataset.confirm) {
+      button.dataset.confirm = 'yes';
+      $('#delete-record span').textContent = '再点一次确认删除';
+      setTimeout(() => { button.dataset.confirm = ''; $('#delete-record span').textContent = '删除'; }, 3500);
+      return;
+    }
+    try {
+      await removeRecord($('#record-id').value);
+      $('#record-dialog').close();
+      toast('记录已删除');
+    } catch (error) { toast(error.message); }
+  });
+  window.addEventListener('hashchange', () => switchView(location.hash.slice(1) || 'agent'));
+  setInterval(() => { if (state.babyId) renderHomeRail(); }, 30000);
+}
+
+function mobileApp() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (navigator.standalone) document.documentElement.classList.add('installed');
+  const online = () => {
+    $('#network-warning').classList.toggle('hidden',navigator.onLine);
+    if (navigator.onLine && !$('#retry').classList.contains('hidden')) loadData();
+  };
+  window.addEventListener('offline', online);
+  window.addEventListener('online', online);
+  online();
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const resize = () => {
+    const typing = document.activeElement === $('#chat-input') && viewport.height < innerHeight - 100;
+    document.body.classList.toggle('typing-chat',typing);
+    document.documentElement.style.setProperty('--visible-height',viewport.height+'px');
+    document.documentElement.style.setProperty('--visible-top',viewport.offsetTop+'px');
+    if (typing) $('#messages').scrollTop = $('#messages').scrollHeight;
+  };
+  viewport.addEventListener('resize',resize);
+  viewport.addEventListener('scroll',resize);
+  $('#chat-input').addEventListener('blur',resize);
+  window.addEventListener('resize',() => { if (state.view === 'analytics') renderAnalytics(); });
+  resize();
+}
+
+function init() {
+  mobileApp();
+  bindEvents();
+  bindAccount();
+  $('#today-label').textContent = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
+  loadData();
+}
+
+init();

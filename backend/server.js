@@ -1,0 +1,251 @@
+import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const hosted = process.env.VERCEL === '1';
+const config = path.join(dir, '.env');
+if (!hosted && existsSync(config)) process.loadEnvFile(config);
+if (hosted) process.env.TZ = 'Asia/Shanghai';
+const { authenticate, withSession, babyData, claimImport, fail, digest } = await import('./database.js');
+const { ask } = await import('./agent.js');
+const STATIC_DIR = path.resolve(dir, '../front/web');
+const PORT = Number(process.env.PORT || 18787);
+const HOST = '127.0.0.1';
+const invite = process.env.BABY_INVITE_CODE || '';
+if (hosted && invite.length < 12) throw new Error('必须配置家庭邀请码');
+const model = process.env.DEEPSEEK_API_KEY ? process.env.DEEPSEEK_MODEL || 'deepseek-flash' : null;
+const TYPES = new Set(['feeding','sleep','diaper','other']);
+
+function cleanText(value, max = 500) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function normalizeRecord(input, existing = {}) {
+  if (!input || typeof input !== 'object') fail(400, '记录内容不能为空');
+  const type = input.type || existing.type;
+  if (!TYPES.has(type)) fail(400, '不支持的记录类型');
+  const startAt = cleanText(input.startAt || existing.startAt, 30);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(startAt)) fail(400, '请提供正确的开始时间');
+  const endAt = cleanText(input.endAt === undefined ? existing.endAt : input.endAt, 30) || null;
+  if (![startAt, endAt].every(x => !x || (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(x) && Number.isFinite(Date.parse(x)))) ||
+      (endAt && new Date(endAt) < new Date(startAt))) fail(400, '记录时间无效');
+  const now = new Date().toISOString();
+  const value = (key) => Object.prototype.hasOwnProperty.call(input, key) ? input[key] : existing[key];
+  const amount = value('amountMl');
+  const feedingMethod = value('feedingMethod');
+  const side = value('side');
+  const diaperKind = value('diaperKind');
+  return {
+    id: existing.id || randomUUID(),
+    type,
+    startAt,
+    endAt: endAt || (type === 'diaper' || type === 'other' || (type === 'feeding' && feedingMethod === 'bottle') ? startAt : null),
+    feedingMethod: ['breast', 'bottle'].includes(feedingMethod) ? feedingMethod : null,
+    amountMl: feedingMethod === 'breast' || amount === null || amount === '' || amount === undefined ? null : Math.max(0, Math.min(2000, Number(amount) || 0)),
+    side: ['left', 'right', 'both'].includes(side) ? side : null,
+    diaperKind: ['wet', 'dirty', 'mixed'].includes(diaperKind) ? diaperKind : null,
+    note: cleanText(value('note'), 500),
+    source: existing.source || input.source || 'manual',
+    createdAt: existing.createdAt || now,
+    updatedAt: now,
+  };
+}
+
+function send(res, status, body) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify(body));
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+};
+
+async function serveStatic(res, pathname) {
+  const requested = pathname === '/' ? 'index.html' : pathname.slice(1);
+  if (!['index.html','app.js','styles.css','sw.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'].includes(requested)) return send(res,404,{error:'页面不存在'});
+  const file = path.join(STATIC_DIR,requested);
+  try {
+    const content = await readFile(file);
+    res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(content);
+  } catch {
+    send(res, 404, { error: '页面不存在' });
+  }
+}
+
+async function bodyOf(req) {
+  if (req.method === 'GET') return {};
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, '需要 JSON');
+  // Vercel can provide a parsed request body. Local Node passes a stream.
+  if (hosted && req.body !== undefined) {
+    const payload = req.body;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || JSON.stringify(payload).length > 32000) fail(400,'请求内容无效');
+    return payload;
+  }
+  let raw = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 32000) fail(413, '输入太长了');
+  }
+  try {
+    const value = JSON.parse(raw || '{}');
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  } catch {}
+  fail(400, '请求内容无效');
+}
+
+const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+function profile(input) {
+  const name = cleanText(input.name, 30);
+  const birthDate = cleanText(input.birthDate, 10);
+  const date = new Date(birthDate);
+  if (!name) fail(400,'请先填写宝宝的名字');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || !Number.isFinite(+date) ||
+      date.toISOString().slice(0,10) !== birthDate || birthDate > new Date().toLocaleDateString('sv-SE')) fail(400,'出生日期无效');
+  return { name, birthDate, sex: ['男','女'].includes(input.sex) ? input.sex : '', updatedAt:new Date().toISOString() };
+}
+async function save(db, baby, input, id) {
+  if (id) {
+    const {rows:[previous]} = await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id]);
+    if (!previous) fail(404,'没有找到这条记录');
+    const record = normalizeRecord(input,previous.data);
+    await db.query('update baby_record.records set data=$3 where baby_id=$1 and id=$2',[baby,id,record]);
+    return record;
+  }
+  const record = normalizeRecord(input);
+  await db.query('insert into baby_record.records(baby_id,id,data) values ($1,$2,$3)',[baby,record.id,record]);
+  return record;
+}
+
+async function chat(session, babyId, body) {
+  const text = cleanText(body.text,2000);
+  const { threadId, id } = body;
+  if (!validId(id) || !validId(threadId) || !text) fail(400, '请输入聊天内容');
+  const baby = await session(db => babyData(db,babyId));
+  const existing = baby.turns.find(turn => turn.id === id);
+  if (existing) return { ...existing, record: baby.records.find(record => record.id === existing.recordId) };
+  // Do not hold an open database transaction while waiting for the model.
+  const result = await ask(baby,threadId,text);
+  return session(async db => {
+    let record = null;
+    if (result.record) {
+      record = await save(db,babyId,{...result.record,source:'agent'});
+    }
+    const {rows:[turn]} = await db.query(`insert into baby_record.chat_turns
+      (baby_id,thread_id,id,question,answer,record_id) values ($1,$2,$3,$4,$5,$6)
+      returning created_at as time`,[babyId,threadId,id,text,result.reply,record?.id ?? null]);
+    return { ...turn, id, threadId, question:text, reply:result.reply, recordId:record?.id, record, engine:result.engine };
+  });
+}
+
+function cookie(res, token) {
+  res.setHeader('Set-Cookie', 'baby_record_sid='+token+'; HttpOnly; Path=/api; SameSite=Strict; Max-Age='+(token ? 2592000 : 0)+(hosted ? '; Secure' : ''));
+}
+const attempts = [];
+async function api(req,res,url) {
+  const route = url.pathname;
+  const method = req.method;
+  if (method === 'GET' && route === '/api/health') return send(res,200,{ok:true, service:'baby-record',storage:'supabase'});
+  if (req.headers['x-baby-client'] !== '1') fail(403,'请从成长记打开');
+  const body = await bodyOf(req);
+  const token = req.headers.cookie?.match(/(?:^|;\s*)baby_record_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if (method === 'POST' && ['/api/register','/api/login'].includes(route)) {
+    while (attempts.length && attempts[0] < Date.now()-60000) attempts.shift();
+    if (attempts.length >= 20) fail(429,'操作过于频繁，请稍后再试');
+    attempts.push(Date.now());
+    if (route === '/api/register' && invite &&
+        !timingSafeEqual(Buffer.from(digest(cleanText(body.invite,80))),Buffer.from(digest(invite)))) {
+      fail(403,'家庭邀请码无效，请重新输入');
+    }
+    const auth = await authenticate(body,route === '/api/register');
+    cookie(res,auth.token);
+    return send(res,200,{user:auth.user,model});
+  }
+  const account = req.headers['x-baby-account'];
+  const session = (fn, claim) => withSession(token,account,fn,claim);
+  if (route === '/api/logout' && method === 'POST') {
+    if (token) await session(db => db.query('delete from baby_record.sessions where token_hash=$1',[digest(token)]));
+    cookie(res,'');
+    return send(res,200,{ok:true});
+  }
+  if (route === '/api/session' && method === 'GET') {
+    if (!token) return send(res,200,{user:null, inviteRequired:!!invite});
+    const data = await session(async (db,user) => {
+      const {rows:babies} = await db.query('select id,profile from baby_record.babies order by created_at,id');
+      const selected = babies.find(b => b.id === url.searchParams.get('baby')) || babies[0];
+      return { user, babies, current:selected ? await babyData(db,selected.id) : null,
+        model };
+    });
+    return send(res,200,data);
+  }
+  if (!token) fail(401,'请先登录');
+  if (!validId(account)) fail(401,'请刷新后重试');
+  if (route === '/api/import' && method === 'POST') {
+    const code = cleanText(body.code,80);
+    if (!code) fail(400,'请填写导入码');
+    return send(res,200,await session(claimImport,code));
+  }
+  if (route === '/api/babies' && method === 'POST') {
+    const data = profile(body);
+    return send(res,201,await session(async db => (await db.query(
+      'insert into baby_record.babies(profile) values ($1) returning id,profile',[data])).rows[0]));
+  }
+  const match = route.match(/^\/api\/babies\/([^/]+)(?:\/(records|agent)(?:\/([A-Za-z0-9_-]+))?)?$/);
+  if (!match || !validId(match[1])) fail(404,'没有找到宝宝或接口');
+  const [,baby,resource,id] = match;
+  if (resource === 'agent' && method === 'POST' && !id) return send(res,200,await chat(session,baby,body));
+  const result = await session(async db => {
+    if (!resource && method === 'GET') return babyData(db,baby);
+    const found = await db.query('select id from baby_record.babies where id=$1',[baby]);
+    if (!found.rowCount) fail(404,'没有找到这个宝宝');
+    if (!resource && method === 'PUT') return (await db.query(
+      'update baby_record.babies set profile=profile || $2::jsonb where id=$1 returning id,profile',[baby,profile(body)])).rows[0];
+    if (resource === 'records') {
+      if ((!id && method === 'POST') || (id && method === 'PUT')) return save(db,baby,{...body,source:'manual'},id);
+      if (id && method === 'DELETE') {
+        const removed = await db.query('delete from baby_record.records where baby_id=$1 and id=$2',[baby,id]);
+        if (!removed.rowCount) fail(404,'没有找到这条记录');
+        return {ok:true};
+      }
+    }
+    fail(404,'接口不存在');
+  });
+  return send(res,200,result);
+}
+
+export async function handler(req,res) {
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+  try {
+    const origin = (hosted ? 'https://' : 'http://')+req.headers.host;
+    if ((!hosted && !['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)) ||
+        (req.headers.origin && req.headers.origin !== origin)) fail(403,'来源无效');
+    const url = new URL(req.url,origin);
+    if (hosted && url.pathname === '/api/handler' && url.searchParams.has('route')) {
+      url.pathname = '/api/' + url.searchParams.get('route');
+    }
+    if (url.pathname.startsWith('/api/')) await api(req,res,url);
+    else if (!hosted) await serveStatic(res,url.pathname);
+    else fail(404,'接口不存在');
+  } catch (error) {
+    if (error.status) return send(res,error.status,{error:error.message});
+    console.error('请求未完成',error.code || error.name);
+    send(res,503,{error:'云端操作未确认，请刷新后重试'});
+  }
+}
+if (!hosted) http.createServer(handler).listen(PORT,HOST,() => console.log('宝宝成长记已启动 http://'+HOST+':'+PORT));

@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FFF8F8">
+  <meta name="description" content="宝宝成长记：语音记录宝宝喂养与睡眠，由小漪 Agent 帮你整理、分析和提醒。">
+  <title>宝宝成长记</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="宝宝成长记">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+</head>
+<body>
+  <svg class="svg-defs" aria-hidden="true">
+    <symbol id="i-sprout" viewBox="0 0 24 24"><path d="M12 21v-9m0 4c-5 0-8-2.5-8-7 5 0 8 2.5 8 7Zm0-3c0-5 2.5-8 8-8 0 5-2.5 8-8 8Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3v-6a3 3 0 0 1-1-2.2V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v8Z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/></symbol>
+    <symbol id="i-record" viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v16l-3-2-3 2-2-2-3 2-2-2-3 2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h6"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10m6 10V4m6 16v-7m4 7H2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="12" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8-3-8Z"/><path d="M7 12h14"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3Zm7 12 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 3h6l1 4H8l1-4Zm-3 4 1 14h10l1-14M10 11v6m4-6v6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+  </svg>
+
+  <main id="gate" class="gate">
+    <div class="gate-inner">
+      <div class="gate-brand"><img class="brand-mark" src="/icon-180.png" width="44" height="44" alt="">宝宝成长记</div>
+      <section id="gate-loading"><h1>正在打开成长记…</h1><p id="loading-info">正在检查登录状态</p><button class="button primary hidden" id="retry">重新连接</button></section>
+      <section id="auth" class="hidden">
+        <h1>把每一天，轻轻记下</h1>
+        <p>喂了多少，睡了多久，和小漪说一声就好。</p>
+        <form id="auth-form" class="entry">
+          <div class="mode-switch"><button type="button" id="login-mode" aria-pressed="true">登录</button><button type="button" id="register-mode" aria-pressed="false">注册</button></div>
+          <label>账号<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="40" placeholder="输入用户名" required></label>
+          <label class="hidden" id="invite-row">家庭邀请码<input id="invite" autocomplete="off" autocapitalize="none" maxlength="80" placeholder="仅注册时需要"></label>
+          <label>密码<span class="password-wrap"><input id="password" type="password" name="password" autocomplete="current-password" minlength="8" maxlength="128" placeholder="至少 8 位" required><button type="button" id="reveal">显示</button></span></label>
+          <p class="error" role="alert"></p>
+          <button class="button primary" id="auth-submit">登录</button>
+        </form>
+        <small>宝宝档案、日常记录和对话会随账号同步。</small>
+        <button class="install-help" type="button" data-install>如何添加到主屏幕？</button>
+      </section>
+      <section id="profile-page" class="hidden">
+        <h1 id="profile-title">认识一下宝宝</h1>
+        <p id="profile-subtitle">为宝宝建一份专属的成长记录。</p>
+        <form id="profile-form" class="entry">
+          <label>宝宝的名字<input id="baby-name" maxlength="30" autocomplete="off" placeholder="小名也可以" required></label>
+          <label>出生日期<input id="birthday" type="date" required></label>
+          <label>性别<select id="gender"><option value="">暂不填写</option><option>女</option><option>男</option></select></label>
+          <p class="error" role="alert"></p>
+          <button class="button primary" id="profile-submit">创建宝宝档案</button>
+        </form>
+        <button class="text-button" id="profile-back">退出登录</button>
+        <button class="text-button" id="show-import">导入旧记录</button>
+      </section>
+      <section id="import-page" class="hidden">
+        <h1>导入旧记录</h1>
+        <p>旧资料将作为独立的宝宝档案加入当前账号。导入码只能用一次。</p>
+        <form id="import-form" class="entry">
+          <label>一次性导入码<input id="import-code" type="password" maxlength="80" autocomplete="off" required></label>
+          <p class="error" role="alert"></p>
+          <button class="button primary" id="import-submit">确认导入</button>
+        </form>
+        <button class="text-button" id="cancel-import">返回</button>
+      </section>
+    </div>
+  </main>
+  <dialog class="record-dialog" id="account">
+    <div class="sheet">
+      <header class="dialog-header"><div><span class="section-kicker" id="account-name"></span><h2>我的宝宝</h2></div><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
+      <div id="baby-list"></div>
+      <button id="edit-baby" class="button secondary">编辑当前资料</button>
+      <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
+      <button class="install-help" type="button" data-install>添加到主屏幕</button>
+      <div class="sheet-actions"><button id="import-old" class="text-button">导入旧记录</button><button class="text-button" id="signout">退出登录</button></div>
+      <p class="error" role="alert"></p>
+    </div>
+  </dialog>
+  <dialog class="record-dialog" id="install">
+    <div class="sheet">
+      <header class="dialog-header"><h2>添加到 iPhone 主屏幕</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
+      <ol><li>用 Safari 打开这个页面，点「分享」。</li><li>在菜单中选择「添加到主屏幕」。</li><li>如果出现「作为网页 App 打开」，保持开启，再点「添加」。</li></ol>
+      <p>回到主屏幕，轻点「宝宝成长记」即可打开。首次打开可能需要重新登录。</p>
+    </div>
+  </dialog>
+  <div id="network-warning" class="hidden" role="status">网络已断开，暂时无法同步或保存</div>
+  <dialog class="record-dialog" id="history">
+    <div class="sheet">
+      <header class="dialog-header"><h2>历史对话</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
+      <div id="thread-list"></div>
+    </div>
+  </dialog>
+
+  <div class="app-shell hidden">
+    <aside class="sidebar">
+      <a class="brand" href="#agent" aria-label="宝宝成长记首页">
+        <img class="brand-mark" src="/icon-180.png" width="44" height="44" alt="">
+        <span><strong>宝宝成长记</strong><small>把每一天，轻轻记下</small></span>
+      </a>
+
+      <button class="baby-chip" data-account aria-label="宝宝与账号">
+        <span class="baby-icon"></span>
+        <span><strong id="baby-name-side"></strong><small id="baby-age"></small></span>
+        <svg><use href="#i-right"></use></svg>
+      </button>
+
+      <nav class="side-nav" aria-label="主要导航">
+        <button class="nav-item active" data-view="agent"><svg><use href="#i-chat"></use></svg><span>小漪助手</span><span class="nav-pulse"></span></button>
+        <button class="nav-item" data-view="records"><svg><use href="#i-record"></use></svg><span>日常记录</span></button>
+        <button class="nav-item" data-view="analytics"><svg><use href="#i-chart"></use></svg><span>数据分析</span></button>
+      </nav>
+
+      <div class="conversation-section">
+        <div class="side-section-title"><span>最近对话</span><button id="new-chat-side" class="icon-button small" aria-label="新建对话"><svg><use href="#i-plus"></use></svg></button></div>
+        <div id="side-threads"></div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="local-status"><span class="status-dot" id="storage-dot"></span><span id="storage-label">已连接 Supabase</span></div>
+        <p>按账号和宝宝分别保存</p>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="mobile-header">
+        <a class="brand" href="#agent"><img class="brand-mark" src="/icon-180.png" width="44" height="44" alt=""><strong>宝宝成长记</strong></a>
+        <button class="mobile-baby" data-account aria-label="宝宝与账号">
+          <span><strong id="mobile-baby-name"></strong><small id="mobile-baby-age"></small></span>
+          <span class="baby-icon"></span><svg><use href="#i-right"></use></svg>
+        </button>
+      </header>
+
+      <header class="workspace-topbar">
+        <div><h1 id="view-title">小漪助手</h1><p id="view-subtitle">说一声，就记好了</p></div>
+        <div class="topbar-actions"><span class="today-label" id="today-label"></span><button class="button primary compact" data-action="add-record"><svg><use href="#i-plus"></use></svg>记一笔</button></div>
+      </header>
+
+      <section class="view view-agent active" id="view-agent" aria-label="小漪助手">
+        <div class="agent-layout">
+          <div class="chat-panel">
+            <header class="chat-header">
+              <div class="agent-identity"><span class="agent-avatar"><svg><use href="#i-spark"></use></svg></span><span><strong>小漪</strong><small id="agent-status"><i></i>正在检查助手连接</small></span></div>
+              <div class="chat-actions"><button class="text-button" id="show-history"><svg><use href="#i-history"></use></svg>历史</button><button class="text-button" id="new-chat"><svg><use href="#i-plus"></use></svg>新对话</button></div>
+            </header>
+
+            <button id="day-overview" aria-label="查看今日记录"></button>
+            <div class="messages" id="messages" aria-live="polite"></div>
+
+            <div class="chat-bottom">
+              <div class="quick-prompts" id="quick-prompts">
+                <button data-prompt="母乳喂养，从 10 点 50 到 11 点 20">🍼 母乳喂养，10:50–11:20</button>
+                <button data-prompt="12 点瓶喂 120 毫升">12 点瓶喂 120 毫升</button>
+                <button data-prompt="宝宝今天睡了多久">今天睡了多久？</button>
+              </div>
+              <form class="composer" id="chat-form">
+                <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="说一说宝宝刚做了什么…" aria-label="输入记录或问题" maxlength="2000"></textarea>
+                <button type="button" class="composer-button mic" id="voice-button" aria-label="语音输入" title="语音输入"><svg><use href="#i-mic"></use></svg></button>
+                <button type="submit" class="composer-button send" aria-label="发送" title="发送"><svg><use href="#i-send"></use></svg></button>
+              </form>
+              <p class="composer-note" id="composer-note">可以试试「宝宝从 13 点睡到 14 点 20」</p>
+            </div>
+          </div>
+
+          <aside class="today-rail">
+            <section class="now-card" id="now-card"></section>
+            <section class="today-summary">
+              <div class="rail-title"><h2>今天</h2><button data-view-jump="records">全部记录<svg><use href="#i-arrow"></use></svg></button></div>
+              <div class="summary-pairs" id="today-summary"></div>
+            </section>
+            <section class="gentle-reminder" id="gentle-reminder"></section>
+            <section class="rhythm-section">
+              <div class="rail-title"><h2>今日节奏</h2><span id="rhythm-count"></span></div>
+              <div class="rhythm-list" id="rhythm-list"></div>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view view-records" id="view-records" aria-label="日常记录">
+        <div class="records-page">
+          <div class="page-intro">
+            <div><span class="section-kicker">每一天都有迹可循</span><h2>日常记录</h2><p>吃奶、睡觉、换尿布，补记和修改都很方便。</p></div>
+            <button class="button primary" data-action="add-record"><svg><use href="#i-plus"></use></svg>新增记录</button>
+          </div>
+
+          <div class="date-toolbar">
+            <button class="icon-button" id="previous-day" aria-label="前一天"><svg><use href="#i-left"></use></svg></button>
+            <button class="date-display" id="date-display" aria-label="回到今天"><svg><use href="#i-calendar"></use></svg><span><strong id="record-date-title">今天</strong><small id="record-date-full"></small></span></button>
+            <button class="icon-button" id="next-day" aria-label="后一天"><svg><use href="#i-right"></use></svg></button>
+            <button class="today-button" id="back-today">回到今天</button>
+          </div>
+
+          <div class="record-summary-strip" id="record-summary-strip"></div>
+          <div class="record-filters" id="record-filters">
+            <button class="active" data-filter="all">全部</button>
+            <button data-filter="feeding">🍼 喂养</button>
+            <button data-filter="sleep">🌙 睡眠</button>
+            <button data-filter="diaper">🧷 尿布</button>
+            <button data-filter="other">📝 其他</button>
+          </div>
+          <div class="records-timeline" id="records-timeline"></div>
+        </div>
+      </section>
+
+      <section class="view view-analytics" id="view-analytics" aria-label="数据分析">
+        <div class="analytics-page">
+          <div class="page-intro analytics-intro">
+            <div><span class="section-kicker">从记录里，看见规律</span><h2>数据分析</h2><p>不只看今天吃了多少，也看这段时间的节奏变化。</p></div>
+            <div class="range-switch" id="range-switch"><button class="active" data-range="7">近 7 天</button><button data-range="14">近 14 天</button><button data-range="30">近 30 天</button></div>
+          </div>
+
+          <div class="metrics-grid" id="metrics-grid"></div>
+
+          <section class="trend-panel">
+            <div class="panel-heading"><div><h3>每日趋势</h3><p id="trend-caption">瓶喂奶量，不含无法量化的母乳亲喂</p></div><div class="metric-switch" id="metric-switch"><button class="active" data-metric="milk">奶量</button><button data-metric="feeds">喂养次数</button><button data-metric="sleep">睡眠</button></div></div>
+            <div class="trend-chart" id="trend-chart"></div>
+            <div class="chart-legend" id="chart-legend"></div>
+          </section>
+
+          <div class="analytics-lower">
+            <section class="composition-panel">
+              <div class="panel-heading"><div><h3>喂养方式</h3><p>亲喂看次数，瓶喂看奶量</p></div></div>
+              <div id="feeding-composition"></div>
+            </section>
+            <section class="sleep-panel">
+              <div class="panel-heading"><div><h3>睡眠分布</h3><p>夜间长睡与白天小睡</p></div></div>
+              <div id="sleep-distribution"></div>
+            </section>
+          </div>
+          <p class="analytics-footnote">统计用于观察日常节奏，不作为医学判断。母乳亲喂时长不会换算为奶量。</p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="移动端导航">
+      <button class="active" data-view="agent"><svg><use href="#i-chat"></use></svg><span>小漪</span></button>
+      <button data-view="records"><svg><use href="#i-record"></use></svg><span>记录</span></button>
+      <button data-view="analytics"><svg><use href="#i-chart"></use></svg><span>分析</span></button>
+    </nav>
+  </div>
+
+  <dialog class="record-dialog" id="record-dialog">
+    <form id="record-form">
+      <div class="dialog-handle"></div>
+      <header class="dialog-header"><div><span class="section-kicker">记下这一刻</span><h2 id="dialog-title">新增记录</h2></div><button type="button" class="icon-button" id="close-dialog" aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
+      <input type="hidden" id="record-id">
+      <div class="record-type-picker" id="record-type-picker">
+        <button type="button" class="active" data-type="feeding"><span>🍼</span>喂养</button>
+        <button type="button" data-type="sleep"><span>🌙</span>睡眠</button>
+        <button type="button" data-type="diaper"><span>🧷</span>尿布</button>
+        <button type="button" data-type="other"><span>📝</span>其他</button>
+      </div>
+      <div class="form-grid">
+        <label class="field full"><span>日期</span><input type="date" id="field-date" required></label>
+        <label class="field"><span>开始时间</span><input type="time" id="field-start" required></label>
+        <label class="field" id="end-field"><span>结束时间 <small>持续中可留空</small></span><input type="time" id="field-end"></label>
+      </div>
+      <div id="feeding-fields">
+        <div class="field-block"><span class="field-label">喂养方式</span><div class="segmented" id="feeding-method"><button type="button" class="active" data-value="breast">母乳亲喂</button><button type="button" data-value="bottle">瓶喂</button></div></div>
+        <div class="form-grid">
+          <label class="field" id="amount-field"><span>奶量 <small>毫升</small></span><input type="number" id="field-amount" min="0" max="2000" placeholder="例如 120"></label>
+          <label class="field" id="side-field"><span>亲喂侧别</span><select id="field-side"><option value="both">两侧</option><option value="left">左侧</option><option value="right">右侧</option></select></label>
+        </div>
+      </div>
+      <div class="field-block hidden" id="diaper-fields"><span class="field-label">尿布情况</span><div class="segmented three" id="diaper-kind"><button type="button" class="active" data-value="wet">小便</button><button type="button" data-value="dirty">大便</button><button type="button" data-value="mixed">都有</button></div></div>
+      <label class="field full note-field"><span>备注 <small>选填</small></span><textarea id="field-note" rows="2" placeholder="例如：吃完拍嗝，状态不错"></textarea></label>
+      <div class="dialog-actions"><button type="button" class="button danger-ghost hidden" id="delete-record"><svg><use href="#i-trash"></use></svg><span>删除</span></button><span class="action-spacer"></span><button type="button" class="button secondary" id="cancel-record">取消</button><button type="submit" class="button primary"><svg><use href="#i-check"></use></svg>保存记录</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
