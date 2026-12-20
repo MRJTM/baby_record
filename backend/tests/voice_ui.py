@@ -47,9 +47,9 @@ with sync_playwright() as pw:
         page.add_init_script("""window.sessions=[]; window.fakeSpeech=class {
           constructor(){window.sessions.push(this);window.last=this;this.aborts=0}
           start(){ if (window.failStart) throw Error('startup'); }
-          stop(){this.stopped=true}
+          stop(){this.stopped=true;if(window.failStop) throw Error('stop')}
           abort(){this.aborts++}
-          result(text){this.onresult({results:{length:1,0:[{transcript:text}]}})}
+          result(text,isFinal=false){this.onresult({results:[Object.assign([{transcript:text}],{isFinal})]})}
         };
         Object.defineProperty(window,'SpeechRecognition',{configurable:true,writable:true,value:undefined});
         Object.defineProperty(window,'webkitSpeechRecognition',{configurable:true,writable:true,value:window.fakeSpeech});
@@ -90,13 +90,21 @@ with sync_playwright() as pw:
             page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
             page.mouse.down()
             phase("starting")
-            js("last.onstart()")
+            js("last.onstart();last.onaudiostart()")
             phase("listening")
 
-        def released():
+        def aborted():
             phase("idle")
             assert js("last.aborts>0 && !last.stopped")
             expect(entry).not_to_be_focused()
+
+        def finish():
+            page.mouse.up()
+            phase("finishing")
+            expect(mic).to_have_attribute("aria-pressed","false")
+            assert js("last.stopped && !last.aborts")
+            expect(entry).not_to_be_focused()
+            assert nav() == baseline
 
         def nav():
             return js("""()=>{const n=document.querySelector('.bottom-nav').getBoundingClientRect();
@@ -111,17 +119,53 @@ with sync_playwright() as pw:
         expect(entry).to_have_value("今天睡了多久？")
         entry.fill("刚才")
         mic.tap()
-        released()
+        aborted()
         js('last.onaudiostart();last.result("迟到");last.onend()')
         assert js("last.aborts>=2")
         expect(entry).to_have_value("刚才")
+        # A short utterance may have no partial result until after the release.
         hold()
-        js('last.result("瓶");last.result("瓶喂95毫升")')
+        finish()
+        expect(page.locator("#voice-status")).to_contain_text("转成文字")
+        page.locator(".composer-button.send").tap()
+        assert not sent
+        js('last.onaudioend();last.result("瓶喂95毫升",true);last.onend()')
+        phase("idle")
         expect(entry).to_have_value("刚才，瓶喂95毫升")
+        assert js("last.aborts===0")
+        if browser == pw.chromium:
+            # Exercise real touch/pointer capture and a small drift past the edge.
+            entry.fill("")
+            touch = page.context.new_cdp_session(page)
+            box = mic.bounding_box()
+            x, y = box["x"] + box["width"], box["y"] + box["height"] / 2
+            def finger(kind, points):
+                touch.send("Input.dispatchTouchEvent", {"type":kind, "touchPoints":points})
+
+            finger("touchStart", [{"x":x-12, "y":y}])
+            phase("starting")
+            js("last.onstart()")
+            phase("starting")
+            js("last.onaudiostart()")
+            phase("listening")
+            finger("touchMove", [{"x":x+6, "y":y}])
+            phase("listening")
+            finger("touchEnd", [])
+            phase("finishing")
+            assert js("last.stopped && !last.aborts")
+            js('last.onaudioend();last.result("刚才喝了奶",true);last.onend()')
+            expect(entry).to_have_value("刚才喝了奶")
+            expect(entry).not_to_be_focused()
+            touch.detach()
+        entry.fill("刚才")
+        hold()
+        js('last.result("瓶");last.result("瓶喂九十")')
+        expect(entry).to_have_value("刚才，瓶喂九十")
         assert js("last.interimResults && last.aborts===0")
         assert nav() == baseline
-        page.mouse.up()
-        released()
+        finish()
+        js('last.result("瓶喂95毫升",true);last.onend()')
+        phase("idle")
         js('last.result("不能覆盖");last.onend()')
         expect(entry).to_have_value("刚才，瓶喂95毫升")
         assert not sent
@@ -141,7 +185,45 @@ with sync_playwright() as pw:
             row.querySelector('.message-content').getBoundingClientRect().right)""")
         assert nav() == baseline
         assert rich.locator(".reply-table").evaluate("e=>e.scrollWidth>e.clientWidth")
-        # Every path must actively abort. The fake intentionally never sends end.
+        # Keep a queued final result after end, but isolate it from the next press.
+        hold()
+        finish()
+        js('last.onend();last.result("睡醒了",true)')
+        phase("idle")
+        expect(entry).to_have_value("睡醒了")
+        entry.fill("")
+        hold()
+        finish()
+        js("window.previous=last")
+        hold()
+        js('previous.result("不能串到下一次",true);previous.onend()')
+        assert js("previous.aborts===1")
+        expect(entry).to_have_value("")
+        finish()
+        entry.fill("手动改字")
+        js('last.result("不能覆盖改字",true);last.onend()')
+        expect(entry).to_have_value("手动改字")
+        entry.fill("")
+        hold()
+        finish()
+        js("window.dispatchEvent(new Event('pagehide'))")
+        phase("idle")
+        assert js("last.aborts===1")
+        js('last.result("不能写入后台",true);last.onend()')
+        expect(entry).to_have_value("")
+        # A stuck stop must fall back to abort even if no end event ever arrives.
+        hold()
+        finish()
+        phase("idle")
+        assert js("last.aborts===1")
+        expect(page.locator("#voice-status")).to_contain_text("没有识别到文字")
+        hold()
+        js("window.failStop=true")
+        page.mouse.up()
+        phase("idle")
+        assert js("last.aborts===1")
+        js("window.failStop=false")
+        # Interruptions during capture must abort without waiting for a transcript.
         for event in [
             "blur",
             "pagehide",
@@ -165,29 +247,29 @@ with sync_playwright() as pw:
                     "e=>(e==='freeze'?document:window).dispatchEvent(new Event(e))",
                     event,
                 )
-            released()
+            aborted()
             page.mouse.up()
             assert nav() == baseline
         hold()
         js('last.onerror({error:"not-allowed"});last.onend()')
         page.mouse.up()
-        released()
+        aborted()
         expect(page.locator("#voice-status")).to_contain_text("权限")
         js("window.failStart=true")
         mic.tap()
-        released()
+        aborted()
         js("window.failStart=false")
         hold()
         js("last.result('睡着了');document.querySelector('.mobile-baby').click()")
         page.mouse.up()
-        released()
+        aborted()
         js("last.result('不应写到另一份档案')")
         expect(entry).to_have_value("睡着了")
         page.locator("#account [data-close]").tap()
         hold()
         js('document.querySelector("#new-chat").click()')
         page.mouse.up()
-        released()
+        aborted()
         expect(entry).to_have_value("")
         # Simulate an on-screen keyboard and iOS reporting a stale offset at blur.
         entry.focus()
@@ -229,7 +311,7 @@ with sync_playwright() as pw:
         assert not errors, errors
         print(
             browser.name,
-            "PASS: release, interruption, stale events, send, rich text, keyboard, nav",
+            "PASS: release, delayed transcript, interruption, timeout, stale events, send, rich text, keyboard, nav",
             baseline,
             flush=True,
         )

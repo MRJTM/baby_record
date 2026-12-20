@@ -675,6 +675,7 @@ function selectThread(id) {
 
 async function sendMessage(raw) {
   const text = raw.trim();
+  if (state.voice?.phase === 'finishing' && !state.voice.heard) return;
   if (state.voice) cancelVoice();
   if (!text || state.sending || !state.babyId) return;
   if (!navigator.onLine) return toast('当前离线，联网后再发送');
@@ -993,18 +994,25 @@ function setChatInput(text) {
 function showVoice(message = '') {
   const button = $('#voice-button');
   const phase = state.voice?.phase;
+  const pressed = phase === 'starting' || phase === 'listening';
   button.dataset.phase = phase || 'idle';
   button.classList.toggle('listening',phase === 'listening');
-  button.setAttribute('aria-pressed',String(!!phase));
-  $('span',button).textContent = phase === 'starting' ? '启动中…' : phase ? '松开结束' : '按住说话';
+  button.setAttribute('aria-pressed',String(pressed));
+  $('span',button).textContent = phase === 'starting' ? '启动中…' : phase === 'listening' ? '松开结束' : '按住说话';
   $('#voice-status').textContent = message;
   $('#voice-panel').classList.toggle('hidden',!message);
 }
 
 function abortRecognition(recognition) {
-  // Do not wait for final decoding. The draft already contains the last interim result.
   try { recognition.abort(); }
   catch { try { recognition.stop(); } catch {} }
+}
+
+function detachPress(voice) {
+  const button = $('#voice-button');
+  const id = voice.pointerId;
+  voice.pointerId = undefined;
+  if (id != null && button.hasPointerCapture(id)) button.releasePointerCapture(id);
 }
 
 function cancelVoice(message = '') {
@@ -1012,23 +1020,39 @@ function cancelVoice(message = '') {
   state.voice = null; // Invalidate callbacks before abort(), which can fire end synchronously.
   if (voice) {
     clearTimeout(voice.timer);
-    abortRecognition(voice.recognition);
-    const button = $('#voice-button');
-    if (voice.pointerId != null && button.hasPointerCapture(voice.pointerId)) {
-      button.releasePointerCapture(voice.pointerId);
-    }
+    if (!voice.ended) abortRecognition(voice.recognition);
+    detachPress(voice);
   }
   showVoice(message);
 }
 
+// Only this press may finish its transcript. A new press, edit or interruption
+// invalidates it immediately, even if a browser callback is already queued.
+function waitForTranscript(voice) {
+  clearTimeout(voice.timer);
+  voice.phase = 'finishing';
+  detachPress(voice);
+  showVoice(voice.heard ? '' : '正在转成文字…');
+  // Allow a longer decode only when capture has explicitly ended.
+  const timeout = voice.ended ? 250 : voice.audioEnded ? 4000 : 1500;
+  voice.timer = setTimeout(() => {
+    if (state.voice === voice) cancelVoice(voice.heard ? '' : '没有识别到文字，请按住，等提示后再说');
+  },timeout);
+}
+
 function releaseVoice() {
   const voice = state.voice;
-  if (!voice) return;
-  cancelVoice(voice.heard ? '' : voice.phase === 'starting'
-    ? '请按住说话，看到文字后松开' : '没听清，请重新按住说话');
+  if (!voice || voice.phase === 'finishing') return;
+  if (voice.phase === 'starting' && !voice.started) return cancelVoice('请按住，看到「松开结束」再开始说话');
+  waitForTranscript(voice);
+  // stop() stops listening but can still deliver the first (or final) result.
+  // Set the phase first because some implementations fire events synchronously.
+  try { voice.recognition.stop(); }
+  catch { if (state.voice === voice) cancelVoice(voice.heard ? '' : '语音已中断，请重新按住说话'); }
 }
 
 function startVoice(pointerId, bounds) {
+  if (state.voice?.phase === 'finishing') cancelVoice();
   if (state.voice || state.view !== 'agent' || document.hidden) return;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
@@ -1040,7 +1064,7 @@ function startVoice(pointerId, bounds) {
     const recognition = new Recognition();
     const voice = {recognition, pointerId, bounds, phase:'starting', heard:false};
     state.voice = voice;
-    showVoice('正在启动话筒，请保持按住');
+    showVoice('正在启动话筒，请按住稍等…');
     recognition.lang = 'zh-CN';
     recognition.interimResults = true;
     recognition.continuous = true;
@@ -1050,25 +1074,49 @@ function startVoice(pointerId, bounds) {
       if (voice.phase !== 'starting') return;
       clearTimeout(voice.timer);
       voice.phase = 'listening';
-      showVoice('正在听，松开结束，确认后发送');
+      showVoice('可以说话了，松开结束');
       voice.timer = setTimeout(() => {
         if (state.voice === voice) cancelVoice('本次语音已结束，已识别的文字会保留');
       },45000);
     };
-    recognition.onstart = recognition.onaudiostart = recognition.onspeechstart = ready;
+    recognition.onstart = () => {
+      if (state.voice !== voice) return abortRecognition(recognition);
+      voice.started = true;
+      // The recognition service can start before audio capture. Prefer the
+      // audio event, with a fallback for engines that only report start.
+      if (voice.phase === 'starting') {
+        clearTimeout(voice.timer);
+        voice.timer = setTimeout(ready,400);
+      }
+    };
+    recognition.onaudiostart = () => {
+      if (state.voice === voice && voice.phase === 'finishing') return cancelVoice('话筒刚刚启动，请重新按住说话');
+      ready();
+    };
+    recognition.onsoundstart = recognition.onspeechstart = ready;
+    recognition.onaudioend = () => {
+      if (state.voice !== voice || voice.audioEnded || voice.ended) return;
+      voice.audioEnded = true;
+      waitForTranscript(voice);
+    };
     recognition.onresult = event => {
       if (state.voice !== voice) return;
       ready();
-      const transcript = Array.from(event.results, r => r[0]?.transcript || '').join('').trim();
+      const results = Array.from(event.results);
+      const transcript = results.map(r => r[0]?.transcript || '').join('').trim();
       if (!transcript) return;
       voice.heard = true;
+      voice.final = results.every(r => r.isFinal);
       const join = initial && !/[，。！？、,.!?]$/.test(initial) ? '，' : '';
       const text = initial + join + transcript;
       setChatInput(text);
-      if (text.length > input.maxLength) cancelVoice('已达到字数上限，请检查文字后发送');
+      if (text.length > input.maxLength) return cancelVoice('已达到字数上限，请检查文字后发送');
+      if (voice.ended && voice.final) cancelVoice();
+      else if (voice.phase === 'finishing') showVoice();
     };
     recognition.onerror = event => {
       if (state.voice !== voice) return;
+      if (voice.heard && voice.phase === 'finishing') return cancelVoice();
       const errors = {
         'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
         'service-not-allowed':'浏览器未启用语音识别',
@@ -1079,7 +1127,12 @@ function startVoice(pointerId, bounds) {
       };
       cancelVoice(errors[event.error] || '语音输入中断，请重新按住说话');
     };
-    recognition.onend = () => { if (state.voice === voice) releaseVoice(); };
+    recognition.onend = () => {
+      if (state.voice !== voice || voice.ended) return;
+      voice.ended = true;
+      if (voice.final) cancelVoice();
+      else waitForTranscript(voice);
+    };
     voice.timer = setTimeout(() => {
       if (state.voice === voice) cancelVoice('话筒启动超时，请检查权限后重试');
     },12000);
@@ -1093,25 +1146,29 @@ function bindHoldToTalk() {
   const button = $('#voice-button');
   button.addEventListener('contextmenu', event => event.preventDefault());
   button.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !event.isPrimary || state.voice) return;
+    if (event.button !== 0 || !event.isPrimary || (state.voice && state.voice.phase !== 'finishing')) return;
     event.preventDefault();
     const bounds = button.getBoundingClientRect();
     try { button.setPointerCapture(event.pointerId); } catch { /* Window events still handle release. */ }
     startVoice(event.pointerId,bounds);
   });
-  const releasePointer = event => {
-    if (state.voice?.pointerId === event.pointerId) releaseVoice();
+  const endPointer = event => {
+    const voice = state.voice;
+    if (!voice || voice.pointerId !== event.pointerId) return;
+    if (event.type === 'pointerup') releaseVoice();
+    else cancelVoice();
   };
-  window.addEventListener('pointerup',releasePointer,true);
-  window.addEventListener('pointercancel',releasePointer,true);
-  button.addEventListener('lostpointercapture',releasePointer);
+  window.addEventListener('pointerup',endPointer,true);
+  window.addEventListener('pointercancel',endPointer,true);
+  button.addEventListener('lostpointercapture',endPointer);
   window.addEventListener('pointermove',event => {
     const voice = state.voice;
     if (!voice || voice.pointerId !== event.pointerId) return;
     // Use the original bounds: closing an onscreen keyboard can move the composer.
     const {left,right,top,bottom} = voice.bounds;
-    if ((event.pointerType === 'mouse' && !event.buttons) || event.clientX < left || event.clientX > right ||
-        event.clientY < top || event.clientY > bottom) releaseVoice();
+    const slop = event.pointerType === 'touch' ? 14 : 0;
+    if ((event.pointerType === 'mouse' && !event.buttons) || event.clientX < left - slop || event.clientX > right + slop ||
+        event.clientY < top - slop || event.clientY > bottom + slop) cancelVoice(voice.heard ? '' : '已滑出按钮，语音已取消');
   },true);
   button.addEventListener('keydown',event => {
     if (event.key !== ' ' && event.key !== 'Enter') return;
