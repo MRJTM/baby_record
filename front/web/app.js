@@ -356,9 +356,8 @@ function activateBaby(baby) {
   for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.innerHTML = avatarMarkup(baby.profile.avatar,baby.profile.name);
   $('#baby-age').textContent = $('#mobile-baby-age').textContent = '出生第 '+babyAge()+' 天';
   $('#baby-name-side').textContent = $('#mobile-baby-name').textContent = baby.profile.name;
-  $('#agent-status').innerHTML = '<i></i>' + (state.model ? 'DeepSeek' : '本地解析');
+  $('#agent-status').textContent = state.model ? 'DeepSeek' : '本地解析';
   $('#storage-dot').classList.add('online');
-  $('#composer-note').textContent = state.model ? '对话由 DeepSeek 处理，记录同步至云端' : '本地解析，记录同步至云端';
   gate(null);
   switchView(location.hash.slice(1) || 'agent');
   renderAll();
@@ -398,11 +397,6 @@ if (accountsChannel) accountsChannel.onmessage = () => location.reload();
 function bindAccount() {
   bindAvatar();
   $$('[data-install]').forEach(button => button.onclick = () => $('#install').showModal());
-  $('#day-overview').onclick = () => {
-    state.selectedDate = dayKey();
-    state.filter = 'all';
-    switchView('records');
-  };
   $('#retry').onclick = () => loadData();
   $('#login-mode').onclick = () => authMode(false);
   $('#register-mode').onclick = () => authMode(true);
@@ -521,10 +515,9 @@ function switchView(view) {
 function resetChat() {
   const hour = new Date().getHours();
   const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
-  const summary = summaryFor(dayKey());
   state.messages = [{
     role: 'assistant',
-    content: `${greeting}，我是**小漪** 👋\n${state.profile.name}今天已记录 **${summary.feedCount} 次喂养**、**${durationText(summary.sleepMinutes)}睡眠**。\n\n按住说话，告诉我「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
+    content: `${greeting}，我是**小漪** 👋\n按住说话，告诉我「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
     time: new Date(),
   }];
   renderMessages();
@@ -631,7 +624,7 @@ function renderMessages() {
         </div>
         <div class="parsed-record-actions"><button data-open-record="${escapeHtml(message.record.id)}">查看记录</button><button class="undo" data-undo-record="${escapeHtml(message.record.id)}">撤销这条</button></div>
       </div>` : '';
-    wrapper.innerHTML = `${message.role === 'assistant' ? `<span class="message-avatar">${icon('spark')}</span>` : ''}
+    wrapper.innerHTML = `<span class="message-avatar" role="img" aria-label="${message.role === 'user' ? '我' : '小漪'}">${icon(message.role === 'user' ? 'user' : 'spark')}</span>
       <div class="message-body">
         <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : message.role === 'assistant' ? formatReply(content) : escapeHtml(content)}</div>
         ${missing && message.turnId && !message.record ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
@@ -702,7 +695,7 @@ async function sendMessage(raw) {
     if (!readableReply(result?.reply) && !result?.record) throw new Error('没有收到有效回答，请再试一次');
     state.retryTurn = null;
     state.turns.push(result);
-    if (result.engine) $('#agent-status').innerHTML = '<i></i>' + (result.engine === 'deepseek' ? 'DeepSeek' : '本地解析');
+    if (result.engine) $('#agent-status').textContent = result.engine === 'deepseek' ? 'DeepSeek' : '本地解析';
     state.messages.pop();
     if (result.record) updateRecord(result.record);
     pushMessage('assistant',result.reply,{record:result.record});
@@ -721,11 +714,6 @@ function renderHomeRail() {
   const summary = summaryFor(dayKey());
   const ongoing = summary.ongoing;
   const lastFeed = summary.lastFeed;
-  $('#day-overview').innerHTML = `<span class="day-caption">今日${icon('right')}</span>
-    <span>喂养<strong>${summary.feedCount}<small>次</small></strong></span>
-    <span>瓶喂<strong>${summary.milk}<small>ml</small></strong></span>
-    <span>睡眠<strong>${durationText(summary.sleepMinutes,true)}</strong></span>
-    <span>尿布<strong>${summary.diaperCount}<small>次</small></strong></span>`;
   if (ongoing) {
     const display = recordDisplay(ongoing);
     $('#now-card').innerHTML = `<span class="now-label">${icon(ongoing.type === 'sleep' ? 'moon' : 'sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>${durationText(minutesOf(ongoing), true)}<small>${ongoing.type === 'sleep' ? '已经睡了' : '进行中'}</small></h2><p>${formatTime(ongoing.startAt)} 开始 · ${escapeHtml(display.title)}</p><div class="now-bottom"><span>不用一直盯着时间</span><strong>我帮你记着</strong></div>`;
@@ -735,12 +723,6 @@ function renderHomeRail() {
   } else {
     $('#now-card').innerHTML = `<span class="now-label">${icon('sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>开始记录<small>从今天第一口奶开始</small></h2><p>还没有今天的事件</p><div class="now-bottom"><span>说一句就好</span><strong>小漪帮你整理</strong></div>`;
   }
-
-  $('#today-summary').innerHTML = `
-    <div class="summary-item"><span>喂养</span><strong>${summary.feedCount}<small>次</small></strong></div>
-    <div class="summary-item"><span>瓶喂奶量</span><strong>${summary.milk}<small>ml</small></strong></div>
-    <div class="summary-item"><span>睡眠</span><strong>${(summary.sleepMinutes / 60).toFixed(1)}<small>小时</small></strong></div>
-    <div class="summary-item"><span>尿布</span><strong>${summary.diaperCount}<small>次</small></strong></div>`;
 
   if (ongoing?.type === 'sleep') {
     const minutes = minutesOf(ongoing);
@@ -760,6 +742,15 @@ function renderHomeRail() {
 }
 
 /* ================= 记录页 ================= */
+function renderRecordSummary() {
+  const summary = summaryFor(state.selectedDate);
+  $('#record-summary-strip').innerHTML = `
+    <div class="strip-item"><span>喂养</span><strong>${summary.feedCount}<small>次</small></strong></div>
+    <div class="strip-item"><span>瓶喂奶量</span><strong>${summary.milk}<small>ml</small></strong></div>
+    <div class="strip-item"><span>睡眠</span><strong>${durationText(summary.sleepMinutes,true)}</strong></div>
+    <div class="strip-item"><span>尿布</span><strong>${summary.diaperCount}<small>次</small></strong></div>`;
+}
+
 function renderRecords() {
   const date = new Date(`${state.selectedDate}T12:00:00`);
   const isToday = state.selectedDate === dayKey();
@@ -767,12 +758,7 @@ function renderRecords() {
   $('#record-date-title').textContent = isToday ? '今天' : `${date.getMonth() + 1}月${date.getDate()}日`;
   $('#record-date-full').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${weekdays[date.getDay()]}`;
   $('#back-today').classList.toggle('hidden', isToday);
-  const summary = summaryFor(state.selectedDate);
-  $('#record-summary-strip').innerHTML = `
-    <div class="strip-item"><span>喂养次数</span><strong>${summary.feedCount} <small>次</small></strong></div>
-    <div class="strip-item"><span>瓶喂总量</span><strong>${summary.milk} <small>ml</small></strong></div>
-    <div class="strip-item"><span>睡眠总长</span><strong>${(summary.sleepMinutes / 60).toFixed(1)} <small>小时</small></strong></div>
-    <div class="strip-item"><span>尿布</span><strong>${summary.diaperCount} <small>次</small></strong></div>`;
+  renderRecordSummary();
   $$('#record-filters button').forEach((button) => button.classList.toggle('active', button.dataset.filter === state.filter));
 
   const records = recordsOn(state.selectedDate)
@@ -1146,7 +1132,6 @@ function bindHoldToTalk() {
 
 function bindEvents() {
   $$('[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
-  $$('[data-view-jump]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.viewJump)));
   document.addEventListener('click', (event) => {
     const add = event.target.closest('[data-action="add-record"]');
     if (add) openRecordDialog();
@@ -1214,7 +1199,11 @@ function bindEvents() {
     } catch (error) { toast(error.message); }
   });
   window.addEventListener('hashchange', () => switchView(location.hash.slice(1) || 'agent'));
-  setInterval(() => { if (state.babyId) renderHomeRail(); }, 30000);
+  setInterval(() => {
+    if (!state.babyId) return;
+    if (state.view === 'records') renderRecordSummary();
+    renderHomeRail();
+  }, 30000);
 }
 
 function mobileApp() {

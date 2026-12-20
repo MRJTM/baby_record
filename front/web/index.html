@@ -33,6 +33,7 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3Zm7 12 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 3h6l1 4H8l1-4Zm-3 4 1 14h10l1-14M10 11v6m4-6v6"/></symbol>
@@ -241,11 +242,10 @@
         <div class="agent-layout">
           <div class="chat-panel">
             <header class="chat-header">
-              <div class="agent-identity"><span class="agent-avatar"><svg><use href="#i-spark"></use></svg></span><span><strong>小漪</strong><small id="agent-status"><i></i>正在检查助手连接</small></span></div>
+              <div class="agent-identity"><span class="agent-avatar"><svg><use href="#i-spark"></use></svg></span><span><strong>小漪</strong><small><i></i><span id="agent-status">连接中</span> · 记录同步至云端</small></span></div>
               <div class="chat-actions"><button class="text-button" id="show-history"><svg><use href="#i-history"></use></svg>历史</button><button class="text-button" id="new-chat"><svg><use href="#i-plus"></use></svg>新对话</button></div>
             </header>
 
-            <button id="day-overview" aria-label="查看今日记录"></button>
             <div class="messages" id="messages" aria-live="polite"></div>
 
             <div class="chat-bottom">
@@ -256,20 +256,15 @@
                 <button data-prompt="宝宝今天睡了多久">今天睡了多久？</button>
               </div>
               <form class="composer" id="chat-form">
-                <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="说一说宝宝刚做了什么…" aria-label="输入记录或问题" maxlength="2000"></textarea>
+                <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="记录或提问…" aria-label="输入记录或问题" maxlength="2000"></textarea>
                 <button type="button" class="composer-button mic" id="voice-button" aria-pressed="false" aria-describedby="voice-status"><svg aria-hidden="true"><use href="#i-mic"></use></svg><span>按住说话</span></button>
                 <button type="submit" class="composer-button send" aria-label="发送" title="发送"><svg><use href="#i-send"></use></svg></button>
               </form>
-              <p class="composer-note" id="composer-note">可以试试「宝宝从 13 点睡到 14 点 20」</p>
             </div>
           </div>
 
           <aside class="today-rail">
             <section class="now-card" id="now-card"></section>
-            <section class="today-summary">
-              <div class="rail-title"><h2>今天</h2><button data-view-jump="records">全部记录<svg><use href="#i-arrow"></use></svg></button></div>
-              <div class="summary-pairs" id="today-summary"></div>
-            </section>
             <section class="gentle-reminder" id="gentle-reminder"></section>
             <section class="rhythm-section">
               <div class="rail-title"><h2>今日节奏</h2><span id="rhythm-count"></span></div>
@@ -293,7 +288,7 @@
             <button class="today-button" id="back-today">回到今天</button>
           </div>
 
-          <div class="record-summary-strip" id="record-summary-strip"></div>
+          <div class="record-summary-strip" id="record-summary-strip" role="group" aria-label="所选日期统计"></div>
           <div class="record-filters" id="record-filters">
             <button class="active" data-filter="all">全部</button>
             <button data-filter="feeding">🍼 喂养</button>

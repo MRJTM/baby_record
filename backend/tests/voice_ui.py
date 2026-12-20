@@ -104,6 +104,9 @@ with sync_playwright() as pw:
 
         baseline = nav()
         assert baseline[:3] == [932, 932, 0], baseline
+        expect(page.locator("#view-agent #day-overview, #view-agent #today-summary")).to_have_count(0)
+        expect(page.locator(".user .message-avatar")).to_have_accessible_name("我")
+        assert page.locator("#messages").bounding_box()["height"] >= 630
         page.locator("[data-ask-again]").tap()
         expect(entry).to_have_value("今天睡了多久？")
         entry.fill("刚才")
@@ -133,6 +136,9 @@ with sync_playwright() as pw:
         expect(rich.locator("img")).to_have_count(0)
         expect(rich).to_contain_text("👨‍👩‍👧")
         assert sent == ["刚才，瓶喂95毫升"]
+        assert js("""Array.from(document.querySelectorAll('.message.user')).every(row =>
+            row.querySelector('.message-avatar').getBoundingClientRect().left >=
+            row.querySelector('.message-content').getBoundingClientRect().right)""")
         assert nav() == baseline
         assert rich.locator(".reply-table").evaluate("e=>e.scrollWidth>e.clientWidth")
         # Every path must actively abort. The fake intentionally never sends end.
@@ -199,6 +205,9 @@ with sync_playwright() as pw:
         assert js("!document.documentElement.style.getPropertyValue('--visible-top')")
         for view in ["records", "analytics", "agent"]:
             page.locator('.bottom-nav [data-view="' + view + '"]').tap()
+            if view == "records":
+                expect(page.locator("#record-summary-strip .strip-item")).to_have_count(4)
+                expect(page.locator("#record-summary-strip")).to_be_in_viewport()
             assert nav() == baseline
         js("window.webkitSpeechRecognition=undefined")
         mic.tap()
@@ -208,6 +217,12 @@ with sync_playwright() as pw:
             page.set_viewport_size({"width": w, "height": h})
             assert js("document.documentElement.scrollWidth<=innerWidth")
             assert nav()[:3] == [h, h, 0], nav()
+            assert js("""Array.from(document.querySelectorAll('.bottom-nav button')).every(b => {
+              const box = b.getBoundingClientRect()
+              return box.height >= 44 && box.bottom === innerHeight
+            })""")
+            assert js("""document.querySelector('.composer').getBoundingClientRect().bottom <=
+              document.querySelector('.bottom-nav').getBoundingClientRect().top""")
             assert (
                 mic.bounding_box()["width"] >= 44 and mic.bounding_box()["height"] >= 44
             )
