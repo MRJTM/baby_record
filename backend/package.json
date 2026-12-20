@@ -11,6 +11,7 @@
     "test": "node --env-file=.env --test tests/*.test.js"
   },
   "dependencies": {
+    "@sherpaw/asr": "0.3.0",
     "pg": "8.23.1"
   },
   "engines": {

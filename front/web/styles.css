@@ -608,3 +608,6 @@ button:disabled { opacity:.55; cursor:wait; }
 .reply-table th { background:#ffebf0; color:#853047; font-weight:650; }
 .reply-table td { border-top:1px solid #f4e7eb; }
 .reply-table tbody tr:nth-child(even) { background:#fffafb; }
+
+#speech-setting { display:flex; justify-content:space-between; align-items:center; margin-top:18px; font-size:14px; }
+#speech-mode { min-height:44px; padding:0 9px; font-size:16px; background:var(--pink-faint); color:var(--ink); border:1px solid var(--line); border-radius:12px; }

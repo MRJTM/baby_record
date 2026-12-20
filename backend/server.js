@@ -1,3 +1,4 @@
+import { webSource } from '../deploy/web-files.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
@@ -12,7 +13,7 @@ if (!hosted && existsSync(config)) process.loadEnvFile(config);
 if (hosted) process.env.TZ = 'Asia/Shanghai';
 const { authenticate, withSession, babyData, claimImport, fail, digest } = await import('./database.js');
 const { ask } = await import('./agent.js');
-const STATIC_DIR = path.resolve(dir, '../front/web');
+
 const PORT = Number(process.env.PORT || 18787);
 const HOST = '127.0.0.1';
 const invite = process.env.BABY_INVITE_CODE || '';
@@ -71,12 +72,15 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 async function serveStatic(res, pathname) {
   const requested = pathname === '/' ? 'index.html' : pathname.slice(1);
-  if (!['index.html','app.js','styles.css','sw.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png','baby-portraits.webp'].includes(requested)) return send(res,404,{error:'页面不存在'});
-  const file = path.join(STATIC_DIR,requested);
+  const source = webSource(requested);
+  if (!source) return send(res,404,{error:'页面不存在'});
+  const file = path.join(dir,'..',source);
   try {
     const content = await readFile(file);
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
@@ -266,7 +270,7 @@ export async function handler(req,res) {
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
   try {
     const origin = (hosted ? 'https://' : 'http://')+req.headers.host;
     if ((!hosted && !['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)) ||

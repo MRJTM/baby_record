@@ -1032,9 +1032,10 @@ function waitForTranscript(voice) {
   clearTimeout(voice.timer);
   voice.phase = 'finishing';
   detachPress(voice);
-  showVoice(voice.heard ? '' : '正在转成文字…');
+  const loading = voice.recognition.loading;
+  showVoice(voice.heard ? '' : loading ? '已停止收音，正在加载中文语音包…' : '正在转成文字…');
   // Allow a longer decode only when capture has explicitly ended.
-  const timeout = voice.ended ? 250 : voice.audioEnded ? 4000 : 1500;
+  const timeout = voice.ended ? 250 : loading && voice.audioEnded ? 90000 : voice.audioEnded ? 4000 : 1500;
   voice.timer = setTimeout(() => {
     if (state.voice === voice) cancelVoice(voice.heard ? '' : '没有识别到文字，请按住，等提示后再说');
   },timeout);
@@ -1054,7 +1055,7 @@ function releaseVoice() {
 function startVoice(pointerId, bounds) {
   if (state.voice?.phase === 'finishing') cancelVoice();
   if (state.voice || state.view !== 'agent' || document.hidden) return;
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const Recognition = window.voiceEngine ? window.voiceEngine() : window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
   input.blur();
   if (!Recognition) return showVoice('此浏览器暂不支持网页语音识别');
@@ -1068,13 +1069,18 @@ function startVoice(pointerId, bounds) {
     recognition.lang = 'zh-CN';
     recognition.interimResults = true;
     recognition.continuous = true;
+    recognition.onmodelready = () => {
+      if (state.voice !== voice) return;
+      if (voice.phase === 'listening') showVoice('可以说话了，松开结束');
+      if (voice.phase === 'finishing') waitForTranscript(voice);
+    };
     const ready = () => {
       // Permission can be granted after the press has ended. Stop that old session too.
       if (state.voice !== voice) return abortRecognition(recognition);
       if (voice.phase !== 'starting') return;
       clearTimeout(voice.timer);
       voice.phase = 'listening';
-      showVoice('可以说话了，松开结束');
+      showVoice(recognition.loading ? '可以说话了，正在加载本机中文语音包…' : '可以说话了，松开结束');
       voice.timer = setTimeout(() => {
         if (state.voice === voice) cancelVoice('本次语音已结束，已识别的文字会保留');
       },45000);
@@ -1118,6 +1124,7 @@ function startVoice(pointerId, bounds) {
       if (state.voice !== voice) return;
       if (voice.heard && voice.phase === 'finishing') return cancelVoice();
       const errors = {
+        'model':'语音包加载失败，请重试或在宝宝头像里切换浏览器识别',
         'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
         'service-not-allowed':'浏览器未启用语音识别',
         'audio-capture':'无法打开话筒，请检查是否被占用',

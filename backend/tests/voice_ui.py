@@ -44,7 +44,8 @@ with sync_playwright() as pw:
                 }
             ),
         )
-        page.add_init_script("""window.sessions=[]; window.fakeSpeech=class {
+        page.add_init_script("""localStorage.setItem('baby_record_voice_mode','system');
+        window.sessions=[]; window.fakeSpeech=class {
           constructor(){window.sessions.push(this);window.last=this;this.aborts=0}
           start(){ if (window.failStart) throw Error('startup'); }
           stop(){this.stopped=true;if(window.failStop) throw Error('stop')}

@@ -175,6 +175,9 @@
       <button id="edit-baby" class="button secondary">编辑当前资料</button>
       <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
       <button class="install-help" type="button" data-install>添加到主屏幕</button>
+      <label id="speech-setting" class="hidden">语音输入
+        <select id="speech-mode"><option value="device">本机中文识别</option><option value="system">浏览器识别</option></select>
+      </label>
       <div class="sheet-actions"><button id="import-old" class="text-button">导入旧记录</button><button class="text-button" id="signout">退出登录</button></div>
       <p class="error" role="alert"></p>
     </div>
@@ -367,6 +370,7 @@
   </dialog>
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
+  <script src="speech/input.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

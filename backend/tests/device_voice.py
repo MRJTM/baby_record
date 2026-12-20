@@ -1,0 +1,101 @@
+"""Run the real Mandarin decoder with generated WAV files. No microphone or account."""
+import base64
+import os
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+url = os.environ.get("URL", "http://127.0.0.1:18787/")
+samples = ["宝宝今天睡了多久", "刚才瓶喂九十五毫升", "宝宝换了一次尿布"]
+audio = [base64.b64encode((Path(sys.argv[1]) / (s+".wav")).read_bytes()).decode() for s in samples]
+with sync_playwright() as pw:
+    for browser in [pw.webkit, pw.chromium]:
+        br = browser.launch(headless=True, **({"channel":"chrome"} if browser == pw.chromium else {}))
+        page = br.new_page(viewport={"width":430,"height":932}, is_mobile=True, has_touch=True,
+                           locale="zh-CN", service_workers="block")
+        page.set_default_timeout(12000)
+        errors, writes = [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: print(m.type, m.text[:180]) if m.type=="error" else None)
+        page.on("request", lambda r: writes.append(r.method) if r.method != "GET" else None)
+        profile = {"name":"云朵","birthDate":"2026-10-01"}
+        page.route("**/api/session*", lambda route: route.fulfill(json={
+            "user":{"id":"u","username":"test"}, "babies":[{"id":"b","profile":profile}],
+            "current":{"id":"b","profile":profile,"records":[],"turns":[]}, "model":"test"
+        }))
+        def answer(route):
+            turn=route.request.post_data_json
+            assert set(turn)=={"id","threadId","text"}
+            assert turn["text"]=="，".join(samples[:2])
+            route.fulfill(json={**turn,"question":turn["text"],"reply":"已收到"})
+
+        page.route("**/api/babies/b/agent", answer)
+        page.add_init_script("""Object.defineProperty(navigator,'userAgent',{value:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'});
+          window.webkitSpeechRecognition=class { constructor(){ throw Error('unexpected browser recognizer'); } };
+          window.tracks=[];
+          Object.defineProperty(navigator,'mediaDevices',{value:{
+            async getUserMedia(){
+              const ctx=window.generator;
+              const out=ctx.createMediaStreamDestination();
+              const node=ctx.createBufferSource();
+              node.buffer=window.wavs[window.which];
+              node.connect(out);
+              window.tracks.push(out.stream.getAudioTracks()[0]);
+              if(window.delay) await new Promise(r=>window.grant=r);
+              node.start();
+              return out.stream;
+            }
+          }});
+        """)
+        page.goto(url)
+        mic, entry = page.locator("#voice-button"), page.locator("#chat-input")
+        expect(mic).to_be_visible()
+        expect(page.locator("#speech-mode")).to_have_value("device")
+        page.evaluate("""async files=>{
+          const ctx=window.generator=new AudioContext();
+          window.wavs=await Promise.all(files.map(f=>ctx.decodeAudioData(Uint8Array.from(atob(f),c=>c.charCodeAt(0)).buffer)));
+        }""",audio)
+
+        def press(i):
+            page.evaluate("i=>{window.which=i}",i)
+            box = mic.bounding_box()
+            page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
+            page.mouse.down()
+
+        def stopped():
+            assert page.evaluate("tracks.every(t=>t.readyState==='ended')"), "mic still open"
+            expect(entry).not_to_be_focused()
+
+        print(browser.name, "starting",flush=True)
+        for i in range(3):
+            if i == 2:
+                assert not writes
+                page.locator(".composer-button.send").tap()
+                expect(page.locator(".message.assistant").last).to_contain_text("已收到")
+                expect(entry).to_have_value("")
+            press(i)
+            expect(mic).to_have_attribute("data-phase","listening")
+            duration=page.evaluate("wavs[which].duration")
+            page.wait_for_timeout(round(duration*1000+50))
+            page.mouse.up()
+            stopped()
+            expect(mic).to_have_attribute("data-phase","idle", timeout=95000)
+            result = entry.input_value()
+            print(browser.name,i+1,result,page.locator("#voice-status").text_content(),flush=True)
+            assert result==("，".join(samples[:2]) if i==1 else samples[i]), (result, errors)
+        # A release during the permission request must also close its late track.
+        page.evaluate("window.delay=true")
+        press(0)
+        page.mouse.up()
+        page.evaluate("grant()")
+        stopped()
+        expect(entry).to_have_value(samples[2])
+        page.evaluate("window.delay=false")
+        press(1)
+        expect(mic).to_have_attribute("data-phase","listening")
+        page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        page.mouse.up()
+        stopped()
+        assert not errors and writes==["POST"], (errors,writes)
+        print(browser.name, "PASS consecutive presses, send, delayed permission, background, only text sent",flush=True)
+        br.close()
