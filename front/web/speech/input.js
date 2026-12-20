@@ -40,6 +40,11 @@
         active?.flush();
         active?.onmodelready();
       } else if (active?.id === data.id) active.result(data);
+      else if (data.final && data.text && data.id === active?.previousId) {
+        // Worker messages stay in order. Complete the preceding phrase before
+        // the first audio result for a second press on the same draft.
+        active.completePrevious(data.text);
+      }
     };
   }
 
@@ -49,6 +54,7 @@
     id = ++nextId;
     queue = [];
     get loading() { return !ready; }
+    get pendingId() { return this.stopped && this.started ? this.id : null; }
 
     start() {
       active = this;

@@ -1052,7 +1052,14 @@ function releaseVoice() {
   catch { if (state.voice === voice) cancelVoice(voice.heard ? '' : '语音已中断，请重新按住说话'); }
 }
 
+function appendSpeech(draft, words) {
+  const separator = draft && !/[，。！？、,.!?]$/.test(draft) ? '，' : '';
+  return draft + separator + words;
+}
+
 function startVoice(pointerId, bounds) {
+  const previousId = state.voice?.recognition.pendingId;
+  const previousDraft = state.voice?.initial;
   if (state.voice?.phase === 'finishing') cancelVoice();
   if (state.voice || state.view !== 'agent' || document.hidden) return;
   const Recognition = window.voiceEngine ? window.voiceEngine() : window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1063,8 +1070,16 @@ function startVoice(pointerId, bounds) {
   if (initial.length >= input.maxLength) return toast('输入已满，请先发送或删减文字');
   try {
     const recognition = new Recognition();
-    const voice = {recognition, pointerId, bounds, phase:'starting', heard:false};
+    const voice = {recognition, pointerId, bounds, initial, phase:'starting', heard:false};
     state.voice = voice;
+    if (previousId) {
+      recognition.previousId = previousId;
+      recognition.completePrevious = text => {
+        if (state.voice !== voice || voice.heard || input.value.trimEnd() !== initial) return;
+        voice.initial = appendSpeech(previousDraft,text);
+        setChatInput(voice.initial);
+      };
+    }
     showVoice('正在启动话筒，请按住稍等…');
     recognition.lang = 'zh-CN';
     recognition.interimResults = true;
@@ -1113,8 +1128,7 @@ function startVoice(pointerId, bounds) {
       if (!transcript) return;
       voice.heard = true;
       voice.final = results.every(r => r.isFinal);
-      const join = initial && !/[，。！？、,.!?]$/.test(initial) ? '，' : '';
-      const text = initial + join + transcript;
+      const text = appendSpeech(voice.initial,transcript);
       setChatInput(text);
       if (text.length > input.maxLength) return cancelVoice('已达到字数上限，请检查文字后发送');
       if (voice.ended && voice.final) cancelVoice();
