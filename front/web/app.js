@@ -1015,12 +1015,13 @@ function detachPress(voice) {
   if (id != null && button.hasPointerCapture(id)) button.releasePointerCapture(id);
 }
 
-function cancelVoice(message = '') {
+function cancelVoice(message = '', retainedAudio = null) {
   const voice = state.voice;
   state.voice = null; // Invalidate callbacks before abort(), which can fire end synchronously.
   if (voice) {
+    clearTimeout(voice.hint);
     clearTimeout(voice.timer);
-    if (!voice.ended) abortRecognition(voice.recognition);
+    if (!voice.ended && voice.recognition !== retainedAudio) abortRecognition(voice.recognition);
     detachPress(voice);
   }
   showVoice(message);
@@ -1029,13 +1030,15 @@ function cancelVoice(message = '') {
 // Only this press may finish its transcript. A new press, edit or interruption
 // invalidates it immediately, even if a browser callback is already queued.
 function waitForTranscript(voice) {
+  clearTimeout(voice.hint);
   clearTimeout(voice.timer);
   voice.phase = 'finishing';
   detachPress(voice);
   const loading = voice.recognition.loading;
   showVoice(voice.heard ? '' : loading ? '已停止收音，正在加载中文语音包…' : '正在转成文字…');
   // Allow a longer decode only when capture has explicitly ended.
-  const timeout = voice.ended ? 250 : loading && voice.audioEnded ? 90000 : voice.audioEnded ? 4000 : 1500;
+  const timeout = voice.ended ? 250 : loading && voice.audioEnded ? 90000 :
+    voice.audioEnded ? (voice.recognition.recording ? 12000 : 4000) : 1500;
   voice.timer = setTimeout(() => {
     if (state.voice === voice) cancelVoice(voice.heard ? '' : '没有识别到文字，请按住，等提示后再说');
   },timeout);
@@ -1059,8 +1062,9 @@ function appendSpeech(draft, words) {
 
 function startVoice(pointerId, bounds) {
   const previousId = state.voice?.recognition.pendingId;
+  const retainedAudio = state.voice?.recognition.pendingAudio;
   const previousDraft = state.voice?.initial;
-  if (state.voice?.phase === 'finishing') cancelVoice();
+  if (state.voice?.phase === 'finishing') cancelVoice('',retainedAudio);
   if (state.voice || state.view !== 'agent' || document.hidden) return;
   const Recognition = window.voiceEngine ? window.voiceEngine() : window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
@@ -1074,28 +1078,39 @@ function startVoice(pointerId, bounds) {
     state.voice = voice;
     if (previousId) {
       recognition.previousId = previousId;
+      recognition.previousAudio = retainedAudio;
       recognition.completePrevious = text => {
         if (state.voice !== voice || voice.heard || input.value.trimEnd() !== initial) return;
         voice.initial = appendSpeech(previousDraft,text);
         setChatInput(voice.initial);
       };
     }
-    showVoice('正在启动话筒，请按住稍等…');
+    showVoice();
+    voice.hint = setTimeout(() => {
+      if (state.voice === voice && voice.phase === 'starting') {
+        showVoice('正在等待麦克风，如有权限提示请点「允许」');
+      }
+    },500);
     recognition.lang = 'zh-CN';
     recognition.interimResults = true;
     recognition.continuous = true;
+    const listeningHint = () => {
+      if (recognition.recording) return '可以说话了，松手后转成文字';
+      return recognition.loading ? '可以说话了，正在加载本机中文语音包…' : '可以说话了，松开结束';
+    };
     recognition.onmodelready = () => {
       if (state.voice !== voice) return;
-      if (voice.phase === 'listening') showVoice('可以说话了，松开结束');
+      if (voice.phase === 'listening') showVoice(listeningHint());
       if (voice.phase === 'finishing') waitForTranscript(voice);
     };
     const ready = () => {
       // Permission can be granted after the press has ended. Stop that old session too.
       if (state.voice !== voice) return abortRecognition(recognition);
       if (voice.phase !== 'starting') return;
+      clearTimeout(voice.hint);
       clearTimeout(voice.timer);
       voice.phase = 'listening';
-      showVoice(recognition.loading ? '可以说话了，正在加载本机中文语音包…' : '可以说话了，松开结束');
+      showVoice(listeningHint());
       voice.timer = setTimeout(() => {
         if (state.voice === voice) cancelVoice('本次语音已结束，已识别的文字会保留');
       },45000);
@@ -1142,6 +1157,7 @@ function startVoice(pointerId, bounds) {
         'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
         'service-not-allowed':'浏览器未启用语音识别',
         'audio-capture':'无法打开话筒，请检查是否被占用',
+        'decode':'这次没能读取录音，请重新按住说话',
         'network':'语音识别网络异常，请稍后重试',
         'no-speech':'没听到声音，请重新按住说话',
         'language-not-supported':'此设备暂不支持中文语音识别',
@@ -1155,8 +1171,8 @@ function startVoice(pointerId, bounds) {
       else waitForTranscript(voice);
     };
     voice.timer = setTimeout(() => {
-      if (state.voice === voice) cancelVoice('话筒启动超时，请检查权限后重试');
-    },12000);
+      if (state.voice === voice) cancelVoice('未能打开麦克风，请检查权限后重新按住');
+    },5000);
     recognition.start();
   } catch {
     cancelVoice('语音启动失败，请重新按住说话');

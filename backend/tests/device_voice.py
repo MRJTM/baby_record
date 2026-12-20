@@ -94,13 +94,58 @@ with sync_playwright() as pw:
             stopped()
         expect(mic).to_have_attribute("data-phase","idle")
         expect(entry).to_have_value("，".join(samples[:2]))
+        # Simulate two independent iOS startup failures with a live mic.
+        # A stalled promise may not prevent PCM delivery, but a stalled
+        # worklet must switch to local recording without waiting for the network.
+        for scenario in ("resume", "worklet"):
+            page.evaluate("""scenario=>{
+                const proto = AudioContext.prototype;
+                const worklet = Object.getPrototypeOf(generator.audioWorklet);
+                window.original ||= {resume: proto.resume, module: worklet.addModule};
+                proto.resume = scenario === 'resume' ? () => new Promise(()=>{}) : original.resume;
+                worklet.addModule = scenario === 'worklet' ? () => new Promise(()=>{}) : original.module;
+            }""",scenario)
+            entry.fill("")
+            entry.blur()
+            press(0)
+            expect(mic).to_have_attribute("data-phase","listening",timeout=1500)
+            if scenario == "worklet":
+                expect(page.locator("#voice-status")).to_contain_text("松手后转成文字")
+            page.wait_for_timeout(round(page.evaluate("wavs[0].duration")*1000+50))
+            page.mouse.up()
+            stopped()
+            expect(mic).to_have_attribute("data-phase","idle")
+            expect(entry).to_have_value(samples[0])
+            print(browser.name, scenario, "blocked, transcript recovered", flush=True)
+        # The recorder emits its last chunk asynchronously, even after tracks stop.
+        entry.fill("")
+        entry.blur()
+        for i in (0,1):
+            press(i)
+            expect(page.locator("#voice-status")).to_contain_text("松手后转成文字")
+            page.wait_for_timeout(round(page.evaluate("wavs[which].duration")*1000+50))
+            page.mouse.up()
+            stopped()
+        expect(mic).to_have_attribute("data-phase","idle")
+        expect(entry).to_have_value("，".join(samples[:2]))
+        page.evaluate("""()=>{
+            AudioContext.prototype.resume = original.resume;
+            Object.getPrototypeOf(generator.audioWorklet).addModule = original.module;
+        }""")
         # A release during the permission request must also close its late track.
         page.evaluate("window.delay=true")
         press(0)
+        expect(page.locator("#voice-status")).to_contain_text("允许")
         page.mouse.up()
         page.evaluate("grant()")
         stopped()
         expect(entry).to_have_value("，".join(samples[:2]))
+        press(0)
+        expect(mic).to_have_attribute("data-phase","idle",timeout=6500)
+        expect(page.locator("#voice-status")).to_contain_text("检查权限")
+        page.mouse.up()
+        page.evaluate("grant()")
+        stopped()
         page.evaluate("window.delay=false")
         press(1)
         expect(mic).to_have_attribute("data-phase","listening")
