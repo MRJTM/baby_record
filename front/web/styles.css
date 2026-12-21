@@ -137,6 +137,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .parsed-record { margin-top: 8px; padding: 13px 14px; border: 1px solid #F4D7DE; border-radius: 14px; background: #fff; }
 .parsed-record-head { display: flex; align-items: center; gap: 7px; color: var(--green); font-size: 11px; font-weight: 700; }
 .parsed-record-head svg { width: 15px; height: 15px; }
+.parsed-record-head time { margin-left:auto; white-space:nowrap; font-weight:500; }
+#recovery-hint { white-space:pre-line; overflow-wrap:anywhere; color:var(--muted); font-size:14px; line-height:1.6; margin:10px 0; }
+.record-card.located { border-color:var(--pink); background:var(--pink-soft); }
 .parsed-record-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 11px; }
 .parsed-record-grid small { display: block; color: var(--muted); font-size: 9px; }
 .parsed-record-grid strong { display: block; margin-top: 3px; font-size: 12px; }

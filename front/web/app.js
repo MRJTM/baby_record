@@ -343,7 +343,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
 function activateBaby(baby) {
   cancelVoice();
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
-    selectedDate:dayKey(), filter:'all', messages:[], retryTurn:null });
+    selectedDate:dayKey(), filter:'all', revealId:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
   $('#chat-input').value = '';
@@ -465,8 +465,15 @@ function bindAccount() {
 async function persistRecord(record, editingId) {
   const path = babyPath()+'/records'+(editingId ? '/'+editingId : '');
   const saved = await write(path,record,editingId ? 'PUT' : 'POST');
+  locateRecord(saved);
   updateRecord(saved);
   return saved;
+}
+// A previous day's filter or scroll position must not hide a confirmed save.
+function locateRecord(record) {
+  state.selectedDate = record.startAt.slice(0,10);
+  state.filter = 'all';
+  state.revealId = record.id;
 }
 function updateRecord(saved) {
   state.records = state.records.filter(record => record.id !== saved.id).concat(saved);
@@ -480,10 +487,16 @@ async function removeRecord(id) {
   await write(babyPath()+'/records/'+id,{},'DELETE');
   if (baby !== state.babyId) return;
   state.records = state.records.filter(record => record.id !== id);
+  if (state.revealId === id) state.revealId = null;
+  for (const turn of state.turns) if (turn.recordId === id) {
+    turn.recordId = null;
+    turn.record = null;
+    turn.reply = '这条记录已删除。';
+  }
   for (const m of state.messages) {
     if (m.record?.id === id) {
       m.record = null;
-      m.content += '\n这条记录已删除。';
+      m.content = '这条记录已删除。';
     }
   }
   renderAll();
@@ -616,7 +629,7 @@ function renderMessages() {
     const content = missing ? (message.record ? '这条记录已保存。' : '这次没有收到有效回答。') : message.content;
     const parsed = message.record ? `
       <div class="parsed-record">
-        <div class="parsed-record-head">${icon('check')}已整理并保存这条记录</div>
+        <div class="parsed-record-head">${icon('check')}已整理并保存这条记录 <time>${escapeHtml(message.record.startAt.slice(0,10))}</time></div>
         <div class="parsed-record-grid">
           <div><small>事项</small><strong>${escapeHtml(recordDisplay(message.record).title)}</strong></div>
           <div><small>开始</small><strong>${formatTime(message.record.startAt)}</strong></div>
@@ -629,6 +642,7 @@ function renderMessages() {
         <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : message.role === 'assistant' ? formatReply(content) : escapeHtml(content)}</div>
         ${missing && message.turnId && !message.record ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
         ${parsed}
+        ${message.draft && message.turnId && !message.record ? `<button class="ask-again" data-recover-turn="${escapeHtml(message.turnId)}">核对补记</button>` : ''}
         <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
     container.appendChild(wrapper);
@@ -666,7 +680,7 @@ function selectThread(id) {
   setChatInput('');
   state.messages = state.turns.filter(turn => turn.threadId === id).flatMap(turn => [
     {role:'user',content:turn.question,time:turn.time},
-    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,record:state.records.find(record => record.id === turn.recordId)},
+    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,record:state.records.find(record => record.id === turn.recordId)},
   ]);
   if (!state.messages.length) resetChat();
   else renderMessages();
@@ -698,8 +712,11 @@ async function sendMessage(raw) {
     state.turns.push(result);
     if (result.engine) $('#agent-status').textContent = result.engine === 'deepseek' ? 'DeepSeek' : '本地解析';
     state.messages.pop();
-    if (result.record) updateRecord(result.record);
-    pushMessage('assistant',result.reply,{record:result.record});
+    if (result.record) {
+      locateRecord(result.record);
+      updateRecord(result.record);
+    }
+    pushMessage('assistant',result.reply,{turnId:result.id,record:result.record,draft:result.draft});
     renderThreads();
   } catch (error) {
     state.retryTurn = turn;
@@ -767,7 +784,9 @@ function renderRecords() {
     .sort((a, b) => b.startAt.localeCompare(a.startAt));
   const container = $('#records-timeline');
   if (!records.length) {
-    container.innerHTML = `<div class="timeline-day-empty"><div class="empty-icon">🌱</div><h3>${state.filter === 'all' ? '这一天还没有记录' : '这一天没有这类记录'}</h3><p>手动补一条，或者回到首页告诉小漪。</p><button class="button primary" data-action="add-record">${icon('plus')}新增记录</button></div>`;
+    container.innerHTML = state.filter !== 'all' && recordsOn(state.selectedDate).length
+      ? '<div class="timeline-day-empty"><h3>这一天没有这类记录</h3><button class="button primary" data-action="show-all">查看当天全部记录</button></div>'
+      : `<div class="timeline-day-empty"><div class="empty-icon">🌱</div><h3>这一天还没有记录</h3><p>手动补一条，或者回到首页告诉小漪。</p><button class="button primary" data-action="add-record">${icon('plus')}新增记录</button></div>`;
     return;
   }
   container.innerHTML = records.map((record) => {
@@ -783,6 +802,18 @@ function renderRecords() {
       </button>
     </div>`;
   }).join('');
+  if (state.view === 'records' && state.revealId) {
+    const target = $$('[data-edit-record]',container).find(el => el.dataset.editRecord === state.revealId);
+    state.revealId = null;
+    if (!target) return;
+    $('#record-filters').scrollLeft = 0;
+    const view = $('#view-records');
+    view.scrollTop = 0;
+    if (target.getBoundingClientRect().bottom > view.getBoundingClientRect().bottom) {
+      view.scrollTop = target.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight / 2;
+    }
+    target.classList.add('located');
+  }
 }
 
 function setSegmented(selector, value) {
@@ -804,14 +835,18 @@ function updateRecordForm() {
   setSegmented('#record-type-picker', type);
 }
 
-function openRecordDialog(id = null) {
+function openRecordDialog(id = null, turn = null) {
   const dialog = $('#record-dialog');
-  const record = id ? state.records.find((item) => item.id === id) : null;
+  const record = id ? state.records.find((item) => item.id === id) : turn?.draft;
+  $('#record-form').dataset.recoveryId = turn?.id || '';
+  const hint = $('#recovery-hint');
+  hint.classList.toggle('hidden', !turn);
+  hint.textContent = turn ? `原话「${turn.question}」\n请核对预填的日期、时间和内容，确认没有重复后再保存。` : '';
   const now = new Date();
   state.formType = record?.type || 'feeding';
   $('#record-id').value = record?.id || '';
-  $('#dialog-title').textContent = record ? '编辑记录' : '新增记录';
-  $('#delete-record').classList.toggle('hidden', !record);
+  $('#dialog-title').textContent = turn ? '核对补记' : id ? '编辑记录' : '新增记录';
+  $('#delete-record').classList.toggle('hidden', !id);
   $('#delete-record').dataset.confirm = '';
   $('#delete-record span').textContent = '删除';
   const start = record ? parseDate(record.startAt) : now;
@@ -856,10 +891,18 @@ async function submitRecord(event) {
   const submit = $('#record-form button[type="submit"]');
   submit.disabled = true;
   try {
-    await persistRecord(record, id || null);
+    const turnId = $('#record-form').dataset.recoveryId;
+    if (!id && turnId) record.recoverTurn = turnId;
+    const saved = await persistRecord(record, id || null);
+    if (record.recoverTurn) {
+      const turn = state.turns.find(t => t.id === turnId);
+      const message = state.messages.find(m => m.turnId === turnId);
+      const reply = '已核对并补记。';
+      if (turn) Object.assign(turn,{recordId:saved.id,reply,draft:null});
+      if (message) Object.assign(message,{record:saved,content:reply,draft:null});
+      renderMessages();
+    }
     $('#record-dialog').close();
-    state.selectedDate = date;
-    renderRecords();
     toast(id ? '记录已更新' : '已记下这一刻');
   } catch (error) {
     toast(error.message);
@@ -1229,8 +1272,19 @@ function bindEvents() {
   document.addEventListener('click', (event) => {
     const add = event.target.closest('[data-action="add-record"]');
     if (add) openRecordDialog();
+    if (event.target.closest('[data-action="show-all"]')) $('#record-filters [data-filter="all"]').click();
+    const recover = event.target.closest('[data-recover-turn]');
+    if (recover) {
+      const turn = state.turns.find(t => t.id === recover.dataset.recoverTurn && t.threadId === state.thread);
+      if (turn?.draft && !turn.recordId) openRecordDialog(null,turn);
+    }
     const edit = event.target.closest('[data-edit-record], [data-open-record]');
     if (edit) {
+      if (edit.dataset.openRecord) {
+        const record = state.records.find(r => r.id === edit.dataset.openRecord);
+        if (!record) return toast('没有找到这条记录，请刷新再试');
+        locateRecord(record);
+      }
       switchView('records');
       openRecordDialog(edit.dataset.editRecord || edit.dataset.openRecord);
     }

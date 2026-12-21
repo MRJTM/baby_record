@@ -309,10 +309,46 @@ with sync_playwright() as pw:
             assert (
                 mic.bounding_box()["width"] >= 44 and mic.bounding_box()["height"] >= 44
             )
+        # A save from the composer must supersede a stale day and category.
+        def tab(name):
+            page.locator(f'.bottom-nav [data-view="{name}"]').tap()
+
+        def stale_filters():
+            tab("records")
+            page.locator("#previous-day").tap()
+            page.locator('[data-filter="sleep"]').tap()
+            tab("agent")
+
+        def saved_event(route):
+            turn = route.request.post_data_json
+            record = {
+                "id": "feed", "type": "feeding", "feedingMethod": "bottle",
+                "amountMl": 95, "startAt": "2026-10-01T08:00:00", "endAt": "2026-10-01T08:00:00",
+            }
+            route.fulfill(json={**turn, "question": turn["text"], "reply": "已记录",
+                                "recordId": record["id"], "record": record})
+
+        page.route("**/api/babies/b/agent", saved_event)
+        stale_filters()
+        entry.fill("10月1日早上8点瓶喂95毫升")
+        page.locator(".composer-button.send").tap()
+        expect(page.locator(".parsed-record time")).to_have_text("2026-10-01")
+        tab("records")
+        expect(page.locator('[data-filter="all"]')).to_have_class("active")
+        expect(page.locator('[data-edit-record="feed"]')).to_be_in_viewport()
+        expect(page.locator("#record-summary-strip")).to_contain_text("95")
+        page.locator('[data-filter="sleep"]').tap()
+        page.locator('[data-action="show-all"]').tap()
+        expect(page.locator(".record-card")).to_have_count(1)
+        stale_filters()
+        page.locator('[data-open-record="feed"]').tap()
+        expect(page.locator("#field-date")).to_have_value("2026-10-01")
+        page.locator("#close-dialog").tap()
+        expect(page.locator('[data-edit-record="feed"]')).to_be_in_viewport()
         assert not errors, errors
         print(
             browser.name,
-            "PASS: release, delayed transcript, interruption, timeout, stale events, send, rich text, keyboard, nav",
+            "PASS: release, delayed transcript, interruption, timeout, stale events, send, rich text, keyboard, nav, record links",
             baseline,
             flush=True,
         )

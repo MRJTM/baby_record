@@ -12,7 +12,7 @@ const config = path.join(dir, '.env');
 if (!hosted && existsSync(config)) process.loadEnvFile(config);
 if (hosted) process.env.TZ = 'Asia/Shanghai';
 const { authenticate, withSession, babyData, claimImport, fail, digest } = await import('./database.js');
-const { ask } = await import('./agent.js');
+const { ask, reviewTurn } = await import('./agent.js');
 
 const PORT = Number(process.env.PORT || 18787);
 const HOST = '127.0.0.1';
@@ -156,6 +156,20 @@ function profile(input) {
   }
   return data;
 }
+// Keep old turns immutable. The per-baby primary key allows exactly one
+// manually confirmed recovery per turn, even on concurrent submissions.
+const recoveryId = turnId => 'recovered-' + turnId.toLowerCase();
+async function readBaby(db, id) {
+  const baby = await babyData(db,id);
+  const ids = new Set(baby.records.map(r => r.id));
+  baby.turns = baby.turns.map(turn => {
+    const key = recoveryId(turn.id);
+    if (!turn.recordId && ids.has(key)) return {...turn,recordId:key,reply:'已核对并补记。'};
+    return reviewTurn(turn);
+  });
+  return baby;
+}
+
 async function save(db, baby, input, id) {
   if (id) {
     const {rows:[previous]} = await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id]);
@@ -165,6 +179,18 @@ async function save(db, baby, input, id) {
     return record;
   }
   const record = normalizeRecord(input);
+  if (input.source === 'manual' && input.recoverTurn) {
+    if (!validId(input.recoverTurn)) fail(400,'请从原对话补记');
+    const {rows:[turn]} = await db.query(
+      'select record_id,question,answer as reply,created_at as time from baby_record.chat_turns where baby_id=$1 and id=$2',[baby,input.recoverTurn]);
+    if (!turn) fail(404,'未找到这条对话');
+    if (turn.record_id) fail(409,'已经保存过这条记录，请刷新查看');
+    if (!reviewTurn(turn).draft) fail(400,'这条对话没有待核对的记录');
+    record.id = recoveryId(input.recoverTurn);
+    const result = await db.query('insert into baby_record.records(baby_id,id,data) values ($1,$2,$3) on conflict do nothing',[baby,record.id,record]);
+    if (!result.rowCount) fail(409,'这条对话已补记，请刷新查看');
+    return record;
+  }
   await db.query('insert into baby_record.records(baby_id,id,data) values ($1,$2,$3)',[baby,record.id,record]);
   return record;
 }
@@ -173,7 +199,7 @@ async function chat(session, babyId, body) {
   const text = cleanText(body.text,2000);
   const { threadId, id } = body;
   if (!validId(id) || !validId(threadId) || !text) fail(400, '请输入聊天内容');
-  const baby = await session(db => babyData(db,babyId));
+  const baby = await session(db => readBaby(db,babyId));
   const existing = baby.turns.find(turn => turn.id === id);
   if (existing) return { ...existing, record: baby.records.find(record => record.id === existing.recordId) };
   // Do not hold an open database transaction while waiting for the model.
@@ -187,7 +213,7 @@ async function chat(session, babyId, body) {
     const {rows:[turn]} = await db.query(`insert into baby_record.chat_turns
       (baby_id,thread_id,id,question,answer,record_id) values ($1,$2,$3,$4,$5,$6)
       returning created_at as time`,[babyId,threadId,id,text,result.reply,record?.id ?? null]);
-    return { ...turn, id, threadId, question:text, reply:result.reply, recordId:record?.id, record, engine:result.engine };
+    return reviewTurn({ ...turn, id, threadId, question:text, reply:result.reply, recordId:record?.id, record, engine:result.engine });
   });
 }
 
@@ -226,7 +252,7 @@ async function api(req,res,url) {
     const data = await session(async (db,user) => {
       const {rows:babies} = await db.query('select id,profile from baby_record.babies order by created_at,id');
       const selected = babies.find(b => b.id === url.searchParams.get('baby')) || babies[0];
-      return { user, babies, current:selected ? await babyData(db,selected.id) : null,
+      return { user, babies, current:selected ? await readBaby(db,selected.id) : null,
         model };
     });
     return send(res,200,data);
@@ -248,7 +274,7 @@ async function api(req,res,url) {
   const [,baby,resource,id] = match;
   if (resource === 'agent' && method === 'POST' && !id) return send(res,200,await chat(session,baby,body));
   const result = await session(async db => {
-    if (!resource && method === 'GET') return babyData(db,baby);
+    if (!resource && method === 'GET') return readBaby(db,baby);
     const found = await db.query('select id from baby_record.babies where id=$1',[baby]);
     if (!found.rowCount) fail(404,'没有找到这个宝宝');
     if (!resource && method === 'PUT') return (await db.query(
