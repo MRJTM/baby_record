@@ -297,6 +297,7 @@
             <button data-filter="feeding">🍼 喂养</button>
             <button data-filter="sleep">🌙 睡眠</button>
             <button data-filter="diaper">🧷 尿布</button>
+            <button data-filter="growth">📏 生长</button>
             <button data-filter="other">📝 其他</button>
           </div>
           <div class="records-timeline" id="records-timeline"></div>
@@ -306,7 +307,11 @@
       <section class="view view-analytics" id="view-analytics" aria-label="数据分析">
         <div class="analytics-page">
           <div class="page-intro analytics-intro">
-            <div><span class="section-kicker">从记录里，看见规律</span><h2>数据分析</h2><p>不只看今天吃了多少，也看这段时间的节奏变化。</p></div>
+            <div><span class="section-kicker">从记录里，看见规律</span><h2>数据分析</h2></div>
+          </div>
+          <section id="growth-panel" aria-label="生长曲线"></section>
+          <div class="panel-heading daily-heading">
+            <h3>日常统计</h3>
             <div class="range-switch" id="range-switch"><button class="active" data-range="7">近 7 天</button><button data-range="14">近 14 天</button><button data-range="30">近 30 天</button></div>
           </div>
 
@@ -350,12 +355,21 @@
         <button type="button" class="active" data-type="feeding"><span>🍼</span>喂养</button>
         <button type="button" data-type="sleep"><span>🌙</span>睡眠</button>
         <button type="button" data-type="diaper"><span>🧷</span>尿布</button>
+        <button type="button" data-type="growth"><span>📏</span>生长</button>
         <button type="button" data-type="other"><span>📝</span>其他</button>
       </div>
       <div class="form-grid">
         <label class="field full"><span>日期</span><input type="date" id="field-date" required></label>
-        <label class="field"><span>开始时间</span><input type="time" id="field-start" required></label>
+        <label class="field"><span id="start-label">开始时间</span><input type="time" id="field-start" required></label>
         <label class="field" id="end-field"><span>结束时间 <small>持续中可留空</small></span><input type="time" id="field-end"></label>
+      </div>
+      <div id="growth-fields" class="hidden">
+        <div class="form-grid">
+          <label class="field"><span>身高 / 身长（cm）</span><input type="number" inputmode="decimal" id="field-height" min="10" max="250" step="0.01" placeholder="例如 60"></label>
+          <label class="field"><span>体重（kg）</span><input type="number" inputmode="decimal" id="field-weight" min="0.1" max="200" step="0.001" placeholder="例如 4.5"></label>
+        </div>
+        <p>至少填写一项。1 斤 = 0.5 kg，9 斤填 4.5。</p>
+        <p id="growth-error" role="alert"></p>
       </div>
       <div id="feeding-fields">
         <div class="field-block"><span class="field-label">喂养方式</span><div class="segmented" id="feeding-method"><button type="button" class="active" data-value="breast">母乳亲喂</button><button type="button" data-value="bottle">瓶喂</button></div></div>
@@ -372,6 +386,8 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
   <script src="speech/input.js"></script>
+  <script src="who-growth.js"></script>
+  <script src="growth-chart.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

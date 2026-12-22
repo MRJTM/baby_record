@@ -15,6 +15,7 @@ const TYPE_META = {
   feeding: { icon: '🍼', name: '喂养' },
   sleep: { icon: '🌙', name: '睡眠' },
   diaper: { icon: '🧷', name: '尿布' },
+  growth: { icon: '📏', name: '生长' },
   other: { icon: '📝', name: '其他' },
 };
 const state = {
@@ -82,6 +83,15 @@ function summaryFor(date) {
 
 function recordDisplay(record) {
   const duration = minutesOf(record);
+  if (record.type === 'growth') {
+    const height = record.heightCm == null ? '' : record.heightCm + ' cm';
+    const weight = record.weightKg == null ? '' : record.weightKg + ' kg';
+    return {
+      title: height && weight ? '身高 · 体重' : height ? '身高' : '体重',
+      value:height || weight, subtitle:height && weight ? weight : '实测',
+      detail:record.note || (record.source === 'agent' ? '小漪记录' : '手动记录'),
+    };
+  }
   if (record.type === 'feeding') {
     const breast = record.feedingMethod === 'breast';
     return {
@@ -343,7 +353,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
 function activateBaby(baby) {
   cancelVoice();
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
-    selectedDate:dayKey(), filter:'all', revealId:null, messages:[], retryTurn:null });
+    selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
   $('#chat-input').value = '';
@@ -476,8 +486,10 @@ function locateRecord(record) {
   state.revealId = record.id;
 }
 function updateRecord(saved) {
+  if (saved.type === 'growth') state.growthMetric = saved.heightCm != null ? 'heightCm' : 'weightKg';
   state.records = state.records.filter(record => record.id !== saved.id).concat(saved);
-  state.records.sort((a,b) => a.startAt.localeCompare(b.startAt));
+  state.records.sort((a,b) => a.startAt.localeCompare(b.startAt) ||
+    (a.createdAt || '').localeCompare(b.createdAt || '') || a.id.localeCompare(b.id));
   for (const m of state.messages) if (m.record?.id === saved.id) m.record = saved;
   renderAll();
   renderMessages();
@@ -631,11 +643,16 @@ function renderMessages() {
       <div class="parsed-record">
         <div class="parsed-record-head">${icon('check')}已整理并保存这条记录 <time>${escapeHtml(message.record.startAt.slice(0,10))}</time></div>
         <div class="parsed-record-grid">
+          ${message.record.type === 'growth' ? `
+          <div><small>测量时间</small><strong>${formatTime(message.record.startAt)}</strong></div>
+          <div><small>身高</small><strong>${message.record.heightCm != null ? escapeHtml(message.record.heightCm)+' cm' : '—'}</strong></div>
+          <div><small>体重</small><strong>${message.record.weightKg != null ? escapeHtml(message.record.weightKg)+' kg' : '—'}</strong></div>` : `
           <div><small>事项</small><strong>${escapeHtml(recordDisplay(message.record).title)}</strong></div>
           <div><small>开始</small><strong>${formatTime(message.record.startAt)}</strong></div>
           <div><small>${message.record.type === 'feeding' && message.record.amountMl ? '奶量' : '时长'}</small><strong>${message.record.type === 'feeding' && message.record.amountMl ? `${message.record.amountMl} ml` : durationText(minutesOf(message.record), true)}</strong></div>
+          `}
         </div>
-        <div class="parsed-record-actions"><button data-open-record="${escapeHtml(message.record.id)}">查看记录</button><button class="undo" data-undo-record="${escapeHtml(message.record.id)}">撤销这条</button></div>
+        <div class="parsed-record-actions"><button data-open-record="${escapeHtml(message.record.id)}">查看记录</button>${message.record.type === 'growth' ? '<button data-growth-view>生长曲线</button>' : ''}<button class="undo" data-undo-record="${escapeHtml(message.record.id)}">撤销这条</button></div>
       </div>` : '';
     wrapper.innerHTML = `<span class="message-avatar" role="img" aria-label="${message.role === 'user' ? '我' : '小漪'}">${icon(message.role === 'user' ? 'user' : 'spark')}</span>
       <div class="message-body">
@@ -710,7 +727,7 @@ async function sendMessage(raw) {
     if (!readableReply(result?.reply) && !result?.record) throw new Error('没有收到有效回答，请再试一次');
     state.retryTurn = null;
     state.turns.push(result);
-    if (result.engine) $('#agent-status').textContent = result.engine === 'deepseek' ? 'DeepSeek' : '本地解析';
+    if (result.engine && result.engine !== 'growth') $('#agent-status').textContent = result.engine === 'deepseek' ? 'DeepSeek' : '本地解析';
     state.messages.pop();
     if (result.record) {
       locateRecord(result.record);
@@ -792,7 +809,7 @@ function renderRecords() {
   container.innerHTML = records.map((record) => {
     const display = recordDisplay(record);
     return `<div class="record-row ${record.type}">
-      <div class="record-time"><strong>${formatTime(record.startAt)}</strong><small>${record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
+      <div class="record-time"><strong>${formatTime(record.startAt)}</strong><small>${record.type === 'growth' ? '测量' : record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
       <div class="record-line"><span class="record-dot"></span></div>
       <button class="record-card" data-edit-record="${escapeHtml(record.id)}">
         <span class="record-type-icon">${TYPE_META[record.type]?.icon || '📝'}</span>
@@ -828,14 +845,22 @@ function updateRecordForm() {
   const type = state.formType;
   $('#feeding-fields').classList.toggle('hidden', type !== 'feeding');
   $('#diaper-fields').classList.toggle('hidden', type !== 'diaper');
-  $('#end-field').classList.toggle('hidden', type === 'diaper');
+  const growth = type === 'growth';
+  $('#growth-fields').classList.toggle('hidden', !growth);
+  $('#field-height').disabled = $('#field-weight').disabled = !growth;
+  $('#field-amount').disabled = type !== 'feeding';
+  $('#growth-error').textContent = '';
+  $('#field-date').min = growth ? state.profile.birthDate : '';
+  $('#field-date').max = growth ? dayKey() : '';
+  $('#start-label').textContent = growth ? '测量时间' : '开始时间';
+  $('#end-field').classList.toggle('hidden', type === 'diaper' || growth);
   const method = segmentedValue('#feeding-method');
   $('#amount-field').classList.toggle('hidden', method !== 'bottle');
   $('#side-field').classList.toggle('hidden', method !== 'breast');
   setSegmented('#record-type-picker', type);
 }
 
-function openRecordDialog(id = null, turn = null) {
+function openRecordDialog(id = null, turn = null, initialType = 'feeding') {
   const dialog = $('#record-dialog');
   const record = id ? state.records.find((item) => item.id === id) : turn?.draft;
   $('#record-form').dataset.recoveryId = turn?.id || '';
@@ -843,7 +868,7 @@ function openRecordDialog(id = null, turn = null) {
   hint.classList.toggle('hidden', !turn);
   hint.textContent = turn ? `原话「${turn.question}」\n请核对预填的日期、时间和内容，确认没有重复后再保存。` : '';
   const now = new Date();
-  state.formType = record?.type || 'feeding';
+  state.formType = record?.type || initialType;
   $('#record-id').value = record?.id || '';
   $('#dialog-title').textContent = turn ? '核对补记' : id ? '编辑记录' : '新增记录';
   $('#delete-record').classList.toggle('hidden', !id);
@@ -851,7 +876,9 @@ function openRecordDialog(id = null, turn = null) {
   $('#delete-record span').textContent = '删除';
   const start = record ? parseDate(record.startAt) : now;
   const end = record?.endAt ? parseDate(record.endAt) : null;
-  $('#field-date').value = record ? record.startAt.slice(0, 10) : state.selectedDate;
+  $('#field-date').value = record ? record.startAt.slice(0, 10) : state.view === 'analytics' ? dayKey() : state.selectedDate;
+  $('#field-height').value = record?.heightCm ?? '';
+  $('#field-weight').value = record?.weightKg ?? '';
   $('#field-start').value = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
   $('#field-end').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
   $('#field-amount').value = record?.amountMl ?? '';
@@ -883,6 +910,15 @@ async function submitRecord(event) {
     note: $('#field-note').value.trim(),
     source: existing?.source || 'manual',
   };
+  if (type === 'growth') {
+    record.endAt = record.startAt;
+    record.heightCm = $('#field-height').value === '' ? null : $('#field-height').valueAsNumber;
+    record.weightKg = $('#field-weight').value === '' ? null : $('#field-weight').valueAsNumber;
+    if (record.heightCm == null && record.weightKg == null) {
+      $('#growth-error').textContent = '请填写身高或体重，至少一项';
+      return;
+    }
+  }
   if (record.endAt && parseDate(record.endAt) < parseDate(record.startAt)) {
     record.endAt = `${dayKey(addDays(new Date(`${date}T12:00:00`), 1))}T${end}:00`;
   }
@@ -905,7 +941,8 @@ async function submitRecord(event) {
     $('#record-dialog').close();
     toast(id ? '记录已更新' : '已记下这一刻');
   } catch (error) {
-    toast(error.message);
+    if (type === 'growth') $('#growth-error').textContent = error.message;
+    else toast(error.message);
   } finally { state.saving=false; submit.disabled=false; }
 }
 
@@ -927,6 +964,7 @@ function aggregateFor(date) {
 }
 
 function renderAnalytics() {
+  renderGrowth();
   const days = analyticsDays();
   const data = days.map(aggregateFor);
   const totalMilk = data.reduce((sum, day) => sum + day.milk, 0);
@@ -1271,7 +1309,19 @@ function bindEvents() {
   $$('[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
   document.addEventListener('click', (event) => {
     const add = event.target.closest('[data-action="add-record"]');
-    if (add) openRecordDialog();
+    if (add) openRecordDialog(null,null,state.filter === 'growth' ? 'growth' : 'feeding');
+    if (event.target.closest('[data-add-growth]')) openRecordDialog(null,null,'growth');
+    const historyRow = event.target.closest('[data-growth-edit]');
+    if (historyRow) openRecordDialog(historyRow.dataset.growthEdit);
+    if (event.target.closest('[data-growth-view]')) {
+      switchView('analytics');
+      $('#view-analytics').scrollTop = 0;
+    }
+    const metric = event.target.closest('[data-growth-metric]');
+    if (metric) {
+      state.growthMetric = metric.dataset.growthMetric;
+      renderGrowth();
+    }
     if (event.target.closest('[data-action="show-all"]')) $('#record-filters [data-filter="all"]').click();
     const recover = event.target.closest('[data-recover-turn]');
     if (recover) {
@@ -1330,6 +1380,7 @@ function bindEvents() {
   $$('#feeding-method button').forEach((button) => button.addEventListener('click', () => { setSegmented('#feeding-method', button.dataset.value); updateRecordForm(); }));
   $$('#diaper-kind button').forEach((button) => button.addEventListener('click', () => setSegmented('#diaper-kind', button.dataset.value)));
   $('#record-form').addEventListener('submit', submitRecord);
+  $('#growth-fields').oninput = () => { $('#growth-error').textContent = ''; };
   ['#close-dialog', '#cancel-record'].forEach((selector) => $(selector).addEventListener('click', () => $('#record-dialog').close()));
   $('#record-dialog').addEventListener('click', (event) => { if (event.target === $('#record-dialog')) $('#record-dialog').close(); });
   $('#delete-record').addEventListener('click', async () => {

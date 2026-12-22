@@ -1,4 +1,5 @@
 import { webSource } from '../deploy/web-files.mjs';
+import { growthError } from './growth.js';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
@@ -19,7 +20,7 @@ const HOST = '127.0.0.1';
 const invite = process.env.BABY_INVITE_CODE || '';
 if (hosted && invite.length < 12) throw new Error('必须配置家庭邀请码');
 const model = process.env.DEEPSEEK_API_KEY ? process.env.DEEPSEEK_MODEL || 'deepseek-flash' : null;
-const TYPES = new Set(['feeding','sleep','diaper','other']);
+const TYPES = new Set(['feeding','sleep','diaper','growth','other']);
 
 function cleanText(value, max = 500) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -36,6 +37,19 @@ function normalizeRecord(input, existing = {}) {
       (endAt && new Date(endAt) < new Date(startAt))) fail(400, '记录时间无效');
   const now = new Date().toISOString();
   const value = (key) => Object.prototype.hasOwnProperty.call(input, key) ? input[key] : existing[key];
+  if (type === 'growth') {
+    const heightCm = value('heightCm') ?? null;
+    const weightKg = value('weightKg') ?? null;
+    const error = growthError(heightCm,weightKg);
+    if (error) fail(400,error);
+    if (new Date(startAt).toLocaleDateString('sv-SE') !== startAt.slice(0,10) ||
+        startAt.slice(0,10) > new Date().toLocaleDateString('sv-SE')) fail(400,'请核对测量日期');
+    return {
+      id:existing.id || randomUUID(),type,startAt,endAt:startAt,heightCm,weightKg,
+      note:cleanText(value('note'),500),source:existing.source || input.source || 'manual',
+      createdAt:existing.createdAt || now,updatedAt:now,
+    };
+  }
   const amount = value('amountMl');
   const feedingMethod = value('feedingMethod');
   const side = value('side');
@@ -171,6 +185,10 @@ async function readBaby(db, id) {
 }
 
 async function save(db, baby, input, id) {
+  if (input.type === 'growth') {
+    const {rows:[profile]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1",[baby]);
+    if (!profile || String(input.startAt).slice(0,10) < profile.birth) fail(400,'测量日期不能早于宝宝的生日');
+  }
   if (id) {
     const {rows:[previous]} = await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id]);
     if (!previous) fail(404,'没有找到这条记录');

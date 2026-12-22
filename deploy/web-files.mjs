@@ -1,6 +1,6 @@
 // Exhaustive allowlist shared by the local server and hosted build.
 export const webFiles = [
-  'index.html', 'app.js', 'styles.css', 'sw.js', 'manifest.webmanifest',
+  'index.html', 'app.js', 'growth-chart.js', 'who-growth.js', 'styles.css', 'sw.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png', 'baby-portraits.webp',
   'speech/input.js', 'speech/worker.js', 'speech/capture.js',
   'speech/zh-20250401.bin', 'speech/tokens.txt', 'speech/NOTICE.txt',

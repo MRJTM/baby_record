@@ -1,3 +1,5 @@
+import { growthMessage, growthTopic, latestGrowth } from './growth.js';
+
 const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || '';
 const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
 const pad = (number) => String(number).padStart(2, '0');
@@ -212,24 +214,32 @@ function parseAnswer(content, allowPlain) {
 }
 
 export async function ask(baby, thread, text) {
+  const measurement = growthMessage(text,baby);
+  if (measurement) return measurement;
+  const growthQuestion = growthTopic(text);
   const summary = summaryFor(baby.records);
+  if (growthQuestion) summary.latestGrowth = latestGrowth(baby.records);
   const ageDays = Math.floor((Date.now() - new Date(baby.profile.birthDate+'T00:00:00'))/86400000) + 1;
   const now = new Date();
-  const intent = eventIntent(text);
+  const intent = !growthQuestion && eventIntent(text);
   const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply)).slice(-5);
   const messages = history.flatMap(t => {
     const saved = baby.records.find(r => r.id === t.recordId);
     // Never teach the model that a successful confirmation has record:null.
     const reply = !saved && claimsWrite(t.reply) && !question.test(t.question) ? '此轮没有关联记录。' : t.reply;
-    const record = saved && Object.fromEntries(['type','startAt','endAt','feedingMethod','amountMl','side','diaperKind','note']
+    const record = saved && Object.fromEntries(['type','startAt','endAt','feedingMethod','amountMl','side','diaperKind','heightCm','weightKg','note']
       .map(key => [key,saved[key] ?? null]));
     return [{role:'user',content:t.question},{role:'assistant',content:JSON.stringify({record:record || null,reply})}];
   });
   messages.push({ role: 'user', content: text });
-  if (!DEEPSEEK_API_KEY) return fallback(text,summary,now);
+  const unavailable = () => growthQuestion
+    ? {reply:'可以在「分析」查看已测身高、体重和 WHO 生长曲线。单次测量无法判断生长是否正常。',record:null,engine:'growth'}
+    : fallback(text,summary,now);
+  if (!DEEPSEEK_API_KEY) return unavailable();
   const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。当前本地时间：${now.toString()}。
 宝宝资料：${JSON.stringify({ageDays, sex: baby.profile.sex})}。今日记录摘要：${JSON.stringify(summary)}。
 你的首要任务是帮助父母快速记录吃奶、睡眠、尿布等事件，并基于记录简明回答。
+身高体重测量由系统单独保存。关于生长的提问只回答，不新增记录。latestGrowth 包含各项最近的测量值和日期，heightCm 是厘米，weightKg 是千克。引导用户查看「分析」中的 WHO 生长曲线，不推测百分位或仅凭单次测量判断正常与否。
 只输出一个合法 JSON 对象，外层不要代码围栏。先写 record，再写 reply。事件示例 {"record":{"type":"diaper","startAt":"${dateTimeFrom({hour:now.getHours(),minute:now.getMinutes()},now)}","endAt":null,"diaperKind":"wet"},"reply":"小便一次。"}。普通问答才使用 {"record":null,"reply":"对用户说的话"}。
 仅在 reply 字符串内使用简洁的 Markdown 排版，换行必须用 JSON 转义 \\n。第一句直接回答，关键结论用 **加粗**，最重要的数字或注意事项用 ==高亮==，不要整段强调。可在合适处用一两个贴切的表情，如 🍼、🌙。不输出 HTML。
 多个要点用逐行的 "- " 列表，步骤用 "1. " 编号列表。对比多项数据或用户要求表格时用带表头和分隔行的 Markdown 表格，优先 2 至 3 列。例子：| 项目 | 汇总 |\\n| --- | --- |\\n| 瓶喂 | 数据 |。表格前后换行。简短确认无需列表或表格。
@@ -270,6 +280,7 @@ export async function ask(baby, thread, text) {
     const answer = parseAnswer(choice?.message?.content,!structured);
     if (!answer) return null;
     if (answer.record) {
+      if (growthQuestion) return null;
       const r = answer.record;
       if (!['feeding','diaper','sleep','other'].includes(r.type) || !validTime(r.startAt) ||
           (r.endAt != null && (!validTime(r.endAt) || Date.parse(r.endAt) < Date.parse(r.startAt)))) return null;
@@ -291,5 +302,5 @@ export async function ask(baby, thread, text) {
   } catch (error) {
     console.warn('模型暂不可用', error.name, error.cause?.code);
   }
-  return fallback(text,summary,now);
+  return unavailable();
 }

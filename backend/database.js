@@ -87,7 +87,7 @@ export async function claimImport(db) {
 
 export async function babyData(db, id) {
   const { rows: [baby] } = await db.query(`select b.id, b.profile,
-    coalesce((select jsonb_agg(r.data order by r.data->>'startAt') from baby_record.records r
+    coalesce((select jsonb_agg(r.data order by r.data->>'startAt',r.data->>'createdAt',r.id) from baby_record.records r
       where r.account_id=b.account_id and r.baby_id=b.id),'[]') records,
     coalesce((select jsonb_agg(jsonb_build_object('id',t.id,'threadId',t.thread_id,'question',t.question,
       'reply',t.answer,'recordId',t.record_id,'time',t.created_at) order by t.created_at)
