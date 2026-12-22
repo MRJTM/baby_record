@@ -223,13 +223,16 @@ export async function ask(baby, thread, text) {
   const now = new Date();
   const intent = !growthQuestion && eventIntent(text);
   const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply)).slice(-5);
+  const recordsById = new Map(baby.records.map(r => [r.id,r]));
   const messages = history.flatMap(t => {
-    const saved = baby.records.find(r => r.id === t.recordId);
+    const saved = (t.recordIds || [t.recordId]).map(id => recordsById.get(id)).filter(Boolean);
     // Never teach the model that a successful confirmation has record:null.
-    const reply = !saved && claimsWrite(t.reply) && !question.test(t.question) ? '此轮没有关联记录。' : t.reply;
-    const record = saved && Object.fromEntries(['type','startAt','endAt','feedingMethod','amountMl','side','diaperKind','heightCm','weightKg','note']
-      .map(key => [key,saved[key] ?? null]));
-    return [{role:'user',content:t.question},{role:'assistant',content:JSON.stringify({record:record || null,reply})}];
+    const reply = !saved.length && claimsWrite(t.reply) && !question.test(t.question) ? '此轮没有关联记录。' : t.reply;
+    const events = saved.map(r => Object.fromEntries(['type','startAt','endAt','feedingMethod','amountMl','side','diaperKind','heightCm','weightKg','note']
+      .filter(key => r[key] != null).map(key => [key,r[key]])));
+    const payload = {record:events.at(-1) || null,reply};
+    if (events.length > 1) payload.records = events;
+    return [{role:'user',content:t.question},{role:'assistant',content:JSON.stringify(payload)}];
   });
   messages.push({ role: 'user', content: text });
   const unavailable = () => growthQuestion

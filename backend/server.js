@@ -1,5 +1,5 @@
 import { webSource } from '../deploy/web-files.mjs';
-import { growthError } from './growth.js';
+import { growthError, currentBatchReply } from './growth.js';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
@@ -176,7 +176,17 @@ const recoveryId = turnId => 'recovered-' + turnId.toLowerCase();
 async function readBaby(db, id) {
   const baby = await babyData(db,id);
   const ids = new Set(baby.records.map(r => r.id));
+  // The original record_id remains a link for older clients. Each member of
+  // a batch also carries the turn ID so removing one never orphans the others.
+  const groups = new Map();
+  for (const record of baby.records) if (record.chatTurnId) {
+    if (!groups.has(record.chatTurnId)) groups.set(record.chatTurnId,[]);
+    groups.get(record.chatTurnId).push(record.id);
+  }
   baby.turns = baby.turns.map(turn => {
+    const recordIds = groups.get(turn.id);
+    if (recordIds) return {...turn,recordIds,recordId:recordIds.at(-1),reply:currentBatchReply(turn.reply,recordIds.length)};
+    if (!turn.recordId) turn.reply = currentBatchReply(turn.reply,0);
     const key = recoveryId(turn.id);
     if (!turn.recordId && ids.has(key)) return {...turn,recordId:key,reply:'已核对并补记。'};
     return reviewTurn(turn);
@@ -193,6 +203,7 @@ async function save(db, baby, input, id) {
     const {rows:[previous]} = await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id]);
     if (!previous) fail(404,'没有找到这条记录');
     const record = normalizeRecord(input,previous.data);
+    if (previous.data.chatTurnId) record.chatTurnId = previous.data.chatTurnId;
     await db.query('update baby_record.records set data=$3 where baby_id=$1 and id=$2',[baby,id,record]);
     return record;
   }
@@ -219,19 +230,33 @@ async function chat(session, babyId, body) {
   if (!validId(id) || !validId(threadId) || !text) fail(400, '请输入聊天内容');
   const baby = await session(db => readBaby(db,babyId));
   const existing = baby.turns.find(turn => turn.id === id);
-  if (existing) return { ...existing, record: baby.records.find(record => record.id === existing.recordId) };
+  if (existing) return {
+    ...existing, record:baby.records.find(record => record.id === existing.recordId),
+    records:existing.recordIds && baby.records.filter(r => existing.recordIds.includes(r.id)),
+  };
   // Do not hold an open database transaction while waiting for the model.
   const result = await ask(baby,threadId,text);
   if (!result.reply?.trim()) fail(502,'小漪没有返回内容，请再试一次');
   return session(async db => {
-    let record = null;
-    if (result.record) {
+    let record = null, records;
+    if (result.records) {
+      const {rows:[current]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1 for update",[babyId]);
+      if (current?.birth !== baby.profile.birthDate) fail(409,'宝宝的出生日期已变化，请刷新后重试');
+      records = result.records.map(item => {
+        if (item.type !== 'growth' || item.startAt.slice(0,10) < current.birth) fail(400,'请核对测量日期');
+        return {...normalizeRecord({...item,source:'agent'}),chatTurnId:id.toLowerCase()};
+      });
+      await db.query(`insert into baby_record.records(baby_id,id,data)
+        select $1, item->>'id', item from jsonb_array_elements($2::jsonb) item`,[babyId,JSON.stringify(records)]);
+      record = records.at(-1);
+    } else if (result.record) {
       record = await save(db,babyId,{...result.record,source:'agent'});
     }
     const {rows:[turn]} = await db.query(`insert into baby_record.chat_turns
       (baby_id,thread_id,id,question,answer,record_id) values ($1,$2,$3,$4,$5,$6)
       returning created_at as time`,[babyId,threadId,id,text,result.reply,record?.id ?? null]);
-    return reviewTurn({ ...turn, id, threadId, question:text, reply:result.reply, recordId:record?.id, record, engine:result.engine });
+    return reviewTurn({ ...turn, id, threadId, question:text, reply:result.reply, recordId:record?.id, record,
+      records,recordIds:records?.map(r => r.id),engine:result.engine });
   });
 }
 

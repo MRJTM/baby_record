@@ -476,7 +476,7 @@ async function persistRecord(record, editingId) {
   const path = babyPath()+'/records'+(editingId ? '/'+editingId : '');
   const saved = await write(path,record,editingId ? 'PUT' : 'POST');
   locateRecord(saved);
-  updateRecord(saved);
+  updateRecords([saved]);
   return saved;
 }
 // A previous day's filter or scroll position must not hide a confirmed save.
@@ -485,12 +485,13 @@ function locateRecord(record) {
   state.filter = 'all';
   state.revealId = record.id;
 }
-function updateRecord(saved) {
+function updateRecords(records) {
+  const saved = records.at(-1);
+  const ids = new Set(records.map(item => item.id));
   if (saved.type === 'growth') state.growthMetric = saved.heightCm != null ? 'heightCm' : 'weightKg';
-  state.records = state.records.filter(record => record.id !== saved.id).concat(saved);
+  state.records = state.records.filter(record => !ids.has(record.id)).concat(records);
   state.records.sort((a,b) => a.startAt.localeCompare(b.startAt) ||
     (a.createdAt || '').localeCompare(b.createdAt || '') || a.id.localeCompare(b.id));
-  for (const m of state.messages) if (m.record?.id === saved.id) m.record = saved;
   renderAll();
   renderMessages();
 }
@@ -500,16 +501,13 @@ async function removeRecord(id) {
   if (baby !== state.babyId) return;
   state.records = state.records.filter(record => record.id !== id);
   if (state.revealId === id) state.revealId = null;
-  for (const turn of state.turns) if (turn.recordId === id) {
-    turn.recordId = null;
-    turn.record = null;
-    turn.reply = '这条记录已删除。';
-  }
-  for (const m of state.messages) {
-    if (m.record?.id === id) {
-      m.record = null;
-      m.content = '这条记录已删除。';
-    }
+  for (const turn of state.turns) {
+    if (turn.recordId !== id && !turn.recordIds?.includes(id)) continue;
+    turn.recordIds = (turn.recordIds || []).filter(key => key !== id);
+    turn.recordId = turn.recordIds.at(-1) || null;
+    turn.reply = turn.recordId ? '已撤销部分测量，这组还保留 **'+turn.recordIds.length+' 条**记录。' : '这条记录已删除。';
+    const message = state.messages.find(m => m.turnId === turn.id);
+    if (message) Object.assign(message,{recordIds:turn.recordIds,content:turn.reply});
   }
   renderAll();
   renderMessages();
@@ -626,7 +624,31 @@ function formatReply(content) {
   return blocks.join('');
 }
 
+function growthStage(record) {
+  return record.type === 'growth' && /^(出生|满月|百天|\d+(个月|周岁))$/.test(record.note) ? record.note : '';
+}
+
+function recordCard(record) {
+  const milestone = growthStage(record);
+  return `
+      <div class="parsed-record">
+        <div class="parsed-record-head">${icon('check')}已整理并保存这条记录 <time>${escapeHtml(record.startAt.slice(0,10))}</time></div>
+        <div class="parsed-record-grid">
+          ${record.type === 'growth' ? `
+          <div><small>${milestone ? '阶段' : '测量时间'}</small><strong>${milestone || formatTime(record.startAt)}</strong></div>
+          <div><small>身高</small><strong>${record.heightCm != null ? escapeHtml(record.heightCm)+' cm' : '—'}</strong></div>
+          <div><small>体重</small><strong>${record.weightKg != null ? escapeHtml(record.weightKg)+' kg' : '—'}</strong></div>` : `
+          <div><small>事项</small><strong>${escapeHtml(recordDisplay(record).title)}</strong></div>
+          <div><small>开始</small><strong>${formatTime(record.startAt)}</strong></div>
+          <div><small>${record.type === 'feeding' && record.amountMl ? '奶量' : '时长'}</small><strong>${record.type === 'feeding' && record.amountMl ? `${record.amountMl} ml` : durationText(minutesOf(record), true)}</strong></div>
+          `}
+        </div>
+        <div class="parsed-record-actions"><button data-open-record="${escapeHtml(record.id)}">查看记录</button>${record.type === 'growth' ? '<button data-growth-view>生长曲线</button>' : ''}<button class="undo" data-undo-record="${escapeHtml(record.id)}">撤销这条</button></div>
+      </div>`;
+}
+
 function renderMessages() {
+  const recordsById = new Map(state.records.map(r => [r.id,r]));
   const container = $('#messages');
   container.innerHTML = `
     <div class="welcome-block">
@@ -638,28 +660,15 @@ function renderMessages() {
     const wrapper = document.createElement('div');
     wrapper.className = `message ${message.role}${message.loading ? ' loading' : ''}`;
     const missing = message.role === 'assistant' && !message.loading && !readableReply(message.content);
-    const content = missing ? (message.record ? '这条记录已保存。' : '这次没有收到有效回答。') : message.content;
-    const parsed = message.record ? `
-      <div class="parsed-record">
-        <div class="parsed-record-head">${icon('check')}已整理并保存这条记录 <time>${escapeHtml(message.record.startAt.slice(0,10))}</time></div>
-        <div class="parsed-record-grid">
-          ${message.record.type === 'growth' ? `
-          <div><small>测量时间</small><strong>${formatTime(message.record.startAt)}</strong></div>
-          <div><small>身高</small><strong>${message.record.heightCm != null ? escapeHtml(message.record.heightCm)+' cm' : '—'}</strong></div>
-          <div><small>体重</small><strong>${message.record.weightKg != null ? escapeHtml(message.record.weightKg)+' kg' : '—'}</strong></div>` : `
-          <div><small>事项</small><strong>${escapeHtml(recordDisplay(message.record).title)}</strong></div>
-          <div><small>开始</small><strong>${formatTime(message.record.startAt)}</strong></div>
-          <div><small>${message.record.type === 'feeding' && message.record.amountMl ? '奶量' : '时长'}</small><strong>${message.record.type === 'feeding' && message.record.amountMl ? `${message.record.amountMl} ml` : durationText(minutesOf(message.record), true)}</strong></div>
-          `}
-        </div>
-        <div class="parsed-record-actions"><button data-open-record="${escapeHtml(message.record.id)}">查看记录</button>${message.record.type === 'growth' ? '<button data-growth-view>生长曲线</button>' : ''}<button class="undo" data-undo-record="${escapeHtml(message.record.id)}">撤销这条</button></div>
-      </div>` : '';
+    const records = (message.recordIds || []).map(id => recordsById.get(id)).filter(Boolean);
+    const content = missing ? (records.length ? '这条记录已保存。' : '这次没有收到有效回答。') : message.content;
+    const parsed = records.map(recordCard).join('');
     wrapper.innerHTML = `<span class="message-avatar" role="img" aria-label="${message.role === 'user' ? '我' : '小漪'}">${icon(message.role === 'user' ? 'user' : 'spark')}</span>
       <div class="message-body">
         <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : message.role === 'assistant' ? formatReply(content) : escapeHtml(content)}</div>
-        ${missing && message.turnId && !message.record ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
+        ${missing && message.turnId && !records.length ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
         ${parsed}
-        ${message.draft && message.turnId && !message.record ? `<button class="ask-again" data-recover-turn="${escapeHtml(message.turnId)}">核对补记</button>` : ''}
+        ${message.draft && message.turnId && !records.length ? `<button class="ask-again" data-recover-turn="${escapeHtml(message.turnId)}">核对补记</button>` : ''}
         <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
     container.appendChild(wrapper);
@@ -697,7 +706,7 @@ function selectThread(id) {
   setChatInput('');
   state.messages = state.turns.filter(turn => turn.threadId === id).flatMap(turn => [
     {role:'user',content:turn.question,time:turn.time},
-    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,record:state.records.find(record => record.id === turn.recordId)},
+    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,recordIds:turn.recordIds || (turn.recordId ? [turn.recordId] : [])},
   ]);
   if (!state.messages.length) resetChat();
   else renderMessages();
@@ -726,14 +735,17 @@ async function sendMessage(raw) {
     });
     if (!readableReply(result?.reply) && !result?.record) throw new Error('没有收到有效回答，请再试一次');
     state.retryTurn = null;
-    state.turns.push(result);
+    const {records:batch,record,...savedTurn} = result;
+    const records = batch || (record ? [record] : []);
+    savedTurn.recordIds = records.map(r => r.id);
+    state.turns.push(savedTurn);
     if (result.engine && result.engine !== 'growth') $('#agent-status').textContent = result.engine === 'deepseek' ? 'DeepSeek' : '本地解析';
     state.messages.pop();
-    if (result.record) {
-      locateRecord(result.record);
-      updateRecord(result.record);
+    if (records.length) {
+      locateRecord(records.at(-1));
+      updateRecords(records);
     }
-    pushMessage('assistant',result.reply,{turnId:result.id,record:result.record,draft:result.draft});
+    pushMessage('assistant',result.reply,{turnId:result.id,recordIds:savedTurn.recordIds,draft:result.draft});
     renderThreads();
   } catch (error) {
     state.retryTurn = turn;
@@ -809,7 +821,7 @@ function renderRecords() {
   container.innerHTML = records.map((record) => {
     const display = recordDisplay(record);
     return `<div class="record-row ${record.type}">
-      <div class="record-time"><strong>${formatTime(record.startAt)}</strong><small>${record.type === 'growth' ? '测量' : record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
+      <div class="record-time"><strong>${growthStage(record) || formatTime(record.startAt)}</strong><small>${record.type === 'growth' ? '测量' : record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
       <div class="record-line"><span class="record-dot"></span></div>
       <button class="record-card" data-edit-record="${escapeHtml(record.id)}">
         <span class="record-type-icon">${TYPE_META[record.type]?.icon || '📝'}</span>
@@ -934,8 +946,8 @@ async function submitRecord(event) {
       const turn = state.turns.find(t => t.id === turnId);
       const message = state.messages.find(m => m.turnId === turnId);
       const reply = '已核对并补记。';
-      if (turn) Object.assign(turn,{recordId:saved.id,reply,draft:null});
-      if (message) Object.assign(message,{record:saved,content:reply,draft:null});
+      if (turn) Object.assign(turn,{recordId:saved.id,recordIds:[saved.id],reply,draft:null});
+      if (message) Object.assign(message,{recordIds:[saved.id],content:reply,draft:null});
       renderMessages();
     }
     $('#record-dialog').close();

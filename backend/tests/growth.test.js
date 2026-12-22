@@ -77,3 +77,38 @@ test('WHO 标准表按出生当日为第 0 日，保留切换站高的分界，�
   assert.equal(table.女.heightCm[730][1],86.401);
   assert.equal(table.女.heightCm[731][1],85.73);
 });
+
+test('一轮按测量阶段分组，允许先说体重，保留克的精度和时间顺序',() => {
+  const text = '宝宝出生时是 49cm，3125 克，满月时是 8 斤半，54cm，满两个月时体重 5 kg';
+  const result = growthMessage(text,baby,now);
+  assert.deepEqual(result.records.map(r => [r.startAt.slice(0,10),r.heightCm,r.weightKg,r.note]),[
+    ['2026-09-04',49,3.125,'出生'],['2026-10-04',54,4.25,'满月'],['2026-11-04',null,5,'2个月'],
+  ]);
+  assert.equal(result.record,result.records.at(-1));
+  assert.equal(growthMessage(text,{...baby,records:result.records},now).record,null);
+  const partial = growthMessage(text,{...baby,records:result.records.slice(0,2)},now);
+  assert.deepEqual(partial.records,result.records.slice(2));
+  const spoken = growthMessage('满月时八斤半五十四厘米出生时四十九厘米三千一百二十五克',baby,now);
+  assert.deepEqual(spoken.records,result.records.slice(0,2));
+});
+
+test('满月按自然月取月末，跨年和闰年同样可以补记',() => {
+  for (const [birthDate,expected] of [['2024-01-31','2024-02-29'],['2025-01-31','2025-02-28'],['2025-12-31','2026-01-31']]) {
+    const result = growthMessage('满月时54cm和八斤',{...baby,profile:{birthDate}},now);
+    assert.equal(result.record.startAt.slice(0,10),expected);
+  }
+  const dated = growthMessage('9月4日身高48cm，10月4日身高53cm，昨天身高59cm',baby,now);
+  assert.deepEqual(dated.records.map(r=>r.startAt.slice(0,10)),['2026-09-04','2026-10-04','2026-12-21']);
+  const together = growthMessage('出生身长48cm，出生体重3200克，满月体重4公斤',baby,now);
+  assert.equal(together.records.length,2);
+  assert.equal(together.records[0].weightKg,3.2);
+});
+
+test('一组有歧义、缺失单位、日期越界或仅为询问时，整句都不写入',() => {
+  for (const text of ['出生时49cm，满月八斤或九斤','出生49cm 3200，满月8斤',
+    '出生49cm，满月体重8','出生3kg，一周岁10kg','出生体重3200克，满月8斤正常吗？',
+    '出生时3kg，满月时4kg，先不要记录','今天吃了50克米糊','出生49cm，8月20日4kg']) {
+    const result = growthMessage(text,baby,now);
+    assert.ok(!result?.record && !result?.records,text);
+  }
+});

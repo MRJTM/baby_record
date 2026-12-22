@@ -1,5 +1,5 @@
 // Cache only the public interface. No API requests, messages or personal data.
-const version = 'baby-ui-v12';
+const version = 'baby-ui-v13';
 const captureScript = '/speech/capture.js';
 const assets = ['/', '/styles.css', '/app.js', '/growth-chart.js', '/who-growth.js', '/speech/input.js', captureScript, '/manifest.webmanifest', '/icon-180.png', '/icon-192.png','/icon-512.png','/baby-portraits.webp'];
 self.addEventListener('install', event => event.waitUntil((async () => {

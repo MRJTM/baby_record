@@ -11,7 +11,11 @@ def check(page, sex, birth, measurements):
         for i, (date, height, weight) in enumerate(measurements)
     ]
     profile = dict(name="云朵", sex=sex, birthDate=birth)
-    baby = dict(id="b", profile=profile, turns=[], records=records)
+    turns = []
+    if len(records) >= 2:
+        turns.append(dict(id="t",threadId="group",question="补录生长测量",reply="已保存两条",
+                          time="2026-12-22T09:10:00",recordIds=["0","1"],recordId="1"))
+    baby = dict(id="b", profile=profile, turns=turns, records=records)
     page.unroute("**/api/session*")
     page.route("**/api/session*", lambda r: r.fulfill(json=dict(
         user=dict(id="u", username="test"), babies=[baby], current=baby)))
@@ -21,6 +25,14 @@ def check(page, sex, birth, measurements):
     if not measurements:
         expect(page.locator(".growth-dot")).to_have_count(0)
         return
+    if turns:
+        page.locator('.bottom-nav [data-view="agent"]').tap()
+        expect(page.locator(".message.assistant .parsed-record")).to_have_count(2)
+        expect(page.locator(".parsed-record time")).to_have_text([m[0] for m in measurements[:2]])
+        page.locator('[data-open-record="0"]').tap()
+        expect(page.locator("#field-date")).to_have_value(measurements[0][0])
+        page.locator("#close-dialog").tap()
+        page.locator('.bottom-nav [data-view="analytics"]').tap()
     for metric, index in [("heightCm", 1), ("weightKg", 2)]:
         page.locator('[data-growth-metric="'+metric+'"]').tap()
         points = [m for m in measurements if m[index] is not None]
