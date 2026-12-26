@@ -34,7 +34,7 @@ function operation(method,body) {
     (action==='login' && id==null ? false : !uuid(id))) fail(400,'音箱操作无效');
   if (action==='bind' && (!Array.isArray(devices) || !devices.length || devices.length>20 || !devices.every(uuid)))
     fail(400,'请选择音箱');
-  return {action,id,baby,devices:action==='bind'?devices:undefined};
+  return {action,id,baby,devices:action==='bind'?devices:undefined,voiceChat:action==='bind' && body.voiceChat===true};
 }
 
 export async function relayRequest(keys,session,account,sessionKey,method,input) {

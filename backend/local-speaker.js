@@ -2,6 +2,7 @@ import { spokenNumbers } from './agent.js';
 import { calendar } from './harness.js';
 import { milkAmount, recordSpeakerEvent, authorizeSpeaker, grantHash } from './xiaoai.js';
 import { randomUUID, randomBytes } from 'node:crypto';
+import { voiceInput, speakerChat } from './speaker-chat.js';
 import * as mi from './mi-cloud.js';
 
 function fail(status,message) { throw Object.assign(new Error(message),{status}); }
@@ -44,7 +45,7 @@ export function parseSpeakerEvent({query,time},start,now=Date.now()) {
 
 // One in-memory binding per application account. Setup belongs to the exact
 // browser session. Restarting the Mac service discards all Mi credentials.
-export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
+export function createBridge(withGrant,normalize,cloud=mi,interval=2000,assistant) {
   const links=new Map();
   function remove(link) {
     clearTimeout(link.expiry);
@@ -59,11 +60,11 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
     link.expiry.unref();
   }
   function status(link,key) {
-    if (!link) return {state:'idle',supportsSleep:true};
+    if (!link) return {state:'idle',supportsSleep:true,voiceChat:true};
     if (!link.scope && link.key!==key) return {state:'other'};
     const {id,state,baby,until,checked,last,error}=link;
     const devices=(link.devices||[]).map(({name,key,hardware})=>({name,key,hardware}));
-    return {id,state,baby,until,checked,last,error,devices,image:link.image,supportsSleep:true};
+    return {id,state,baby,until,checked,last,error,devices,image:link.image,supportsSleep:true,voiceChat:state!=='active'||link.voiceChat};
   }
   async function poll(link) {
     const {signal}=link.controller;
@@ -77,7 +78,12 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
           const eventKey=device.key+'|'+row.time;
           if (link.seen.has(eventKey)) continue;
           const command=parseSpeakerEvent(row,link.start);
-          if (!command) {
+          const voice=link.voiceChat && voiceInput(row,link.start);
+          if (link.voiceChat && !voice) {
+            if (row.time>link.start && row.time<=Date.now()) link.seen.set(eventKey,row.time);
+            continue;
+          }
+          if (!voice && !command) {
             if (Number.isSafeInteger(row.time) && row.time>link.start && row.time<=Date.now() &&
                 Date.now()-row.time<=300000 && /^(?:小爱同学[，, ]*)?(?:请)?(?:帮我)?(?:记录|记一下|记一笔).*(?:奶|睡|醒|瓶喂)/.test(row.query)) {
               link.last={at:atShanghai(row.time),summary:'未识别这次口令，请说明奶量、睡眠时长或入睡和醒来状态。'};
@@ -87,11 +93,13 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
           }
           const scope={...link.scope,device_id:device.id};
           try {
-            const result=await withGrant(grantHash(link.scope),link.account,async db=>{
+            const session=fn=>withGrant(grantHash(link.scope),link.account,async db=>{
               if (signal.aborted || Date.now()>=link.until) fail(403,'授权失效');
-              return recordSpeakerEvent(db,scope,command,normalize);
+              return fn(db);
             });
-            link.last={amount:command.amount,at:atShanghai(row.time),summary:result.response.to_speak.text};
+            const summary=voice?await speakerChat(session,scope,voice,command,normalize,assistant):
+              (await session(db=>recordSpeakerEvent(db,scope,command,normalize))).response.to_speak.text;
+            if (summary) link.last={amount:command?.amount,at:atShanghai(row.time),summary};
             link.seen.set(eventKey,row.time);
           } catch {
             // Keep the event retryable. Preserve ordering for a sleep/wake pair.
@@ -199,7 +207,7 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
       const scope={app_id:'mac-mina-v1',user_id:link.auth.uid,device_id:'selected',account_id:account,
         baby_id:baby,secret:randomBytes(32).toString('base64')};
       const grant=await session(db=>authorizeSpeaker(db,scope,account,baby,true,168));
-      Object.assign(link,{state:'active',scope,devices:selected,until:+new Date(grant.expiresAt),
+      Object.assign(link,{state:'active',scope,voiceChat:body.voiceChat===true,devices:selected,until:+new Date(grant.expiresAt),
         start:Date.now(),seen:new Map(),failures:0});
       expire(link,link.until-link.start);
       link.task=poll(link);

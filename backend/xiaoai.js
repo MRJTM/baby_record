@@ -82,7 +82,7 @@ export async function authorizeSpeaker(db,c,account,baby,enable,hours=1) {
   return {enabled:true,...row};
 }
 
-function uuidFor(value) {
+export function uuidFor(value) {
   const hex=hash('sha256',JSON.stringify(value)).slice(0,32);
   return [hex.slice(0,8),hex.slice(8,12),'8'+hex.slice(13,16),'a'+hex.slice(17,20),hex.slice(20)].join('-');
 }

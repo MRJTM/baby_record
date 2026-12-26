@@ -323,7 +323,7 @@ async function api(req,res,url) {
       const selected = babies.find(b => b.id === url.searchParams.get('baby')) || babies[0];
       const config=trialConfig();
       const speakerBaby=config?.account_id===user.id ? config.baby_id : undefined;
-      return { user, babies, speakerBaby, current:selected ? await readBaby(db,selected.id) : null,
+      return { user, babies, speakerBaby, voiceSync:!hosted||!!process.env.SPEAKER_RELAY_KEY, current:selected ? await readBaby(db,selected.id) : null,
         model };
     });
     return send(res,200,data);
@@ -365,7 +365,16 @@ async function api(req,res,url) {
           where r.account_id=baby_record.owner_id() and r.baby_id=$1 and r.data->>'source'='xiaoai'
           and r.data->>'startAt'>=$2 and r.data->>'startAt'<$3 order by r.data->>'startAt',r.id`,
           [baby,day+'T00:00',day+'T24:00']);
-        return {rows};
+        // Include turns with no record (clarifications and repeats), and naps
+        // which started yesterday. Keep legacy rows unchanged for older PWAs.
+        const {rows:turns}=await db.query(`select t.id,t.thread_id as "threadId",t.created_at as time,
+          t.question,t.answer as reply,t.record_id as "recordId",r.data as record
+          from baby_record.chat_turns t left join baby_record.records r
+          on r.account_id=t.account_id and r.baby_id=t.baby_id and r.id=t.record_id
+          where t.account_id=baby_record.owner_id() and t.baby_id=$1 and t.id::text like 'a10a1___-____-8%'
+          and t.created_at>=$2::timestamptz and t.created_at<$2::timestamptz+interval '24 hours'
+          order by t.created_at`,[baby,day+'T00:00:00+08:00']);
+        return {rows,turns};
       }
       if ((!id && method === 'POST') || (id && method === 'PUT')) return save(db,baby,{...body,source:'manual'},id);
       if (id && method === 'DELETE') {

@@ -22,9 +22,10 @@ with sync_playwright() as pw:
         page.on('dialog', confirm)
         baby = {'id':'b', 'profile':{'name':'音箱测试', 'birthDate':'2026-01-01'}}
         page.route('**/api/session*', lambda r: r.fulfill(json={
-            'user':{'id':'u','username':'demo'},'babies':[baby],
+            'user':{'id':'u','username':'demo'},'babies':[baby],'voiceSync':True,
             'current':dict(baby, records=[], turns=[], images=[])}))
-        state = {'state':'idle'}
+        page.route('**/records/speaker?*',lambda r:r.fulfill(json={'rows':[]}))
+        state = {'state':'idle','voiceChat':True}
         def speaker(r):
             if r.request.method == 'DELETE':
                 state.clear()
@@ -43,6 +44,8 @@ with sync_playwright() as pw:
                     state.update(state='choose', devices=[{'key':'a','name':'卧室','hardware':'X8F'}])
                 else:
                     assert data['devices'] == ['a']
+                    assert data['voiceChat'] is True
+                    state['voiceChat']=False
                     state.update(state='active', until=1900000000000, checked=page_time)
             elif state['state'] == 'scan' and state['id']=='fresh':
                 state.update(state='retryList')
@@ -61,6 +64,8 @@ with sync_playwright() as pw:
         page.get_by_role('button',name='刷新二维码').click()
         expect(page.locator('#mi-qr')).to_have_attribute('src','/icon-512.png')
         page.get_by_role('button',name='重新获取音箱').click()
+        expect(page.locator('#mi-scope')).to_contain_text('DeepSeek')
+        expect(page.locator('#mi-action')).to_have_text('开启小漪语音记录')
         page.check('#mi-devices input')
         expect(page.locator('#mi-pair-title')).to_have_text('已登录，待选音箱')
         page.click('#mi-action')
@@ -107,6 +112,30 @@ with sync_playwright() as pw:
         expect(page.locator('#records-timeline .record-row.sleep')).to_contain_text('13:50 入睡 · 14:50 醒来 · 小爱音箱')
         expect(page.locator('#records-timeline')).to_contain_text('135 毫升')
         assert len(polls)>=2
+        voice=[]
+        def chat(route):
+            route.fulfill(json={'rows':[], 'turns':voice})
+        page.route('**/records/speaker?*',chat)
+        page.locator('[data-view=agent]:visible').first.click()
+        page.locator('#chat-input').fill('没发完的草稿')
+        nap={'id':'nap','source':'xiaoai','type':'sleep','startAt':'2026-12-26T14:59:00','endAt':'2026-12-26T15:59:00','updatedAt':'1'}
+        def push(i,q,reply,record):
+            voice.append({'id':f'a10a100{i}-abcd-8000-aaaa-111111111111','threadId':'speaker-thread',
+                'question':q,'reply':reply,'record':record,'recordId':record and record['id'],'time':f'2026-12-26T16:0{i}:00'})
+        push(1,'宝宝刚才睡了一个小时','已记录睡眠 60 分钟',nap)
+        expect(page.locator('#voice-thread')).to_be_visible()
+        expect(page.locator('#chat-input')).to_have_value('没发完的草稿')
+        page.locator('#chat-input').fill('')
+        page.click('#voice-thread')
+        expect(page.locator('#messages .user .message-content')).to_have_text('宝宝刚才睡了一个小时')
+        push(2,'刚刚宝宝睡了一小时','没有重复计时',None)
+        expect(page.locator('#messages')).to_contain_text('没有重复计时')
+        nap.update(startAt='2026-12-26T15:29:00',updatedAt='2')
+        push(3,'不对，是半小时','已更正为睡眠 30 分钟',nap)
+        expect(page.locator('#messages')).to_contain_text('已更正为睡眠 30 分钟')
+        expect(page.locator('#messages .user .message-meta')).to_have_count(3)
+        expect(page.locator('#messages .parsed-record')).to_have_count(1)
+        expect(page.locator('#messages .parsed-record')).to_contain_text('15:29')
         page.goto(url.rstrip('/')+'/#speaker')
         expect(page.locator('#mi')).to_be_visible()
         assert not errors, errors

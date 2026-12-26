@@ -344,6 +344,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
     state.user = data.user;
     state.babies = data.babies;
     state.speakerBaby = data.speakerBaby;
+    state.voiceSync = data.voiceSync;
     state.model = data.model;
     if (data.current) activateBaby(data.current);
     else showProfile();
@@ -359,6 +360,7 @@ function activateBaby(baby) {
     selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
+  $('#voice-thread').classList.add('hidden');
   $('#chat-input').value = '';
   $('#chat-input').style.height = 'auto';
   $('#record-form').reset();
@@ -454,7 +456,7 @@ function bindMiSpeaker() {
     sync.dataset.warn=String(!!(data.error||stale));
     sync.textContent=data.error?'同步重试中':stale?'同步延迟':data.checked?'连接正常':'正在连接';
     $('#mi-types').classList.toggle('hidden',!active);
-    $('#mi-types').textContent=data.supportsSleep?'可记录瓶喂和睡眠':'当前仅支持瓶喂，请先说「记录」。睡眠记录尚未启用。';
+    $('#mi-types').textContent=data.voiceChat?'已接入小漪 · 语音原话和回复保存在对话里':data.supportsSleep?'可记录瓶喂和睡眠':'当前仅支持瓶喂，请先说「记录」。睡眠记录尚未启用。';
     expiry.classList.toggle('hidden',!active);
     expiry.textContent=active?'授权至 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。':'';
     change.classList.toggle('hidden',!active);
@@ -467,13 +469,13 @@ function bindMiSpeaker() {
     const active=data.state==='active',scan=data.state==='scan',choose=data.state==='choose';
     showPair(data,active && data.id===bindingId);
     if (data.state!=='loading') bindingId=null;
-    $('#mi-examples').textContent=data.supportsSleep?'宝宝刚刚喝奶了一百毫升\n宝宝刚才睡了一小时\n宝宝睡着了 · 宝宝醒了':'记录宝宝喝奶一百二十毫升';
-    $('#mi-scope').textContent=data.supportsSleep?'明确的宝宝瓶喂和睡眠陈述会自动记账。':'当前仅支持以「记录」开头、带奶量的瓶喂口令。';
+    $('#mi-examples').textContent=data.voiceChat?'宝宝刚才睡了一个小时\n不对，是半小时\n宝宝刚喝了 120 毫升奶':data.supportsSleep?'宝宝刚刚喝奶了一百毫升\n宝宝刚才睡了一小时\n宝宝睡着了 · 宝宝醒了':'记录宝宝喝奶一百二十毫升';
+    $('#mi-scope').textContent=data.voiceChat?'宝宝吃睡、排泄相关口述及紧接着的改口会存入小漪对话，并将原话和近期相关记录发给 DeepSeek 判断。改口请在 5 分钟内说，其他对话会先在本机过滤。':data.supportsSleep?'明确的宝宝瓶喂和睡眠陈述会自动记账。':'当前仅支持以「记录」开头、带奶量的瓶喂口令。';
     error.textContent=data.error||'';
     stop.classList.toggle('hidden',!data.id);
     stop.textContent=active?'解除绑定':'取消登录';
     action.classList.toggle('hidden',!['idle','choose','active','failed','scan','retryList'].includes(data.state));
-    action.textContent=({active:'查看宝宝记录',choose:'开启自动同步',scan:'刷新二维码',
+    action.textContent=({active:'查看宝宝记录',choose:data.voiceChat?'开启小漪语音记录':'开启自动同步',scan:'刷新二维码',
       failed:'重新扫码',retryList:'重新获取音箱'})[data.state]||'登录小米账号';
     if (previous?.id!==data.id) qr.removeAttribute('src');
     qr.classList.toggle('hidden',!scan || (!data.image && !qr.hasAttribute('src')));
@@ -504,7 +506,7 @@ function bindMiSpeaker() {
         authorizing:'已收到手机确认，正在获取音箱权限…',
         listing:'小米账号已登录，正在获取音箱列表…',
         retryList:'小米账号已登录，可直接重试获取音箱。',
-        choose:'已登录小米账号。请勾选允许读取对话的音箱，可多选。',
+        choose:data.voiceChat?'请选择音箱。开启后，宝宝相关口述和改口会保存到小漪对话，原话与近期记录将交给 DeepSeek 分析。':'已登录小米账号。请勾选允许读取对话的音箱，可多选。',
         failed:'登录没有完成。'
       })[data.state];
     }
@@ -598,7 +600,7 @@ function bindMiSpeaker() {
       if (!keys.length) {error.textContent='请至少选择一台音箱';return;}
       bindingId=id;
       info.textContent='正在配对，请稍候…';
-      return refresh(()=>write(path,{id,baby,action:'bind',devices:keys}));
+      return refresh(()=>write(path,{id,baby,action:'bind',devices:keys,voiceChat:current.voiceChat===true}));
     }
     clearInterval(countdown);
     qr.classList.add('hidden');
@@ -755,38 +757,54 @@ let feedTimer,feedVersion=0;
 function startSpeakerUpdates() {
   clearTimeout(feedTimer);
   const version=++feedVersion;
-  if (document.hidden || state.view!=='records' || !state.babyId) return;
+  if (document.hidden || !['records','agent'].includes(state.view) || !state.babyId) return;
+  const chat=state.view==='agent';
+  if (chat && !state.voiceSync) return;
   const baby=state.babyId,account=state.user.id;
-  const valid=()=>version===feedVersion && baby===state.babyId && account===state.user?.id && state.view==='records';
+  const valid=()=>version===feedVersion && baby===state.babyId && account===state.user?.id && state.view===(chat?'agent':'records');
   const ready=()=>!state.saving && !state.sending && !$('dialog[open]') && document.documentElement.classList.contains('in-app');
   const fastUntil=Date.now()+60000;
   async function update() {
     if (!valid()) return;
-    const day=state.selectedDate;
+    const day=chat?dayKey():state.selectedDate;
     const existing=state.records;
     try {
       if (!ready()) return;
-      const {rows}=await request(babyPath()+'/records/speaker?day='+encodeURIComponent(day));
-      if (!valid() || !ready() || existing!==state.records || day!==state.selectedDate || !Array.isArray(rows)) return;
+      const {rows,turns=[]}=await request(babyPath()+'/records/speaker?day='+encodeURIComponent(day));
+      if (!valid() || !ready() || existing!==state.records || day!==(chat?dayKey():state.selectedDate) || !Array.isArray(rows)) return;
       const speaker=r=>r.source==='xiaoai' && r.startAt.slice(0,10)===day;
       const before=existing.filter(speaker);
       // Going to sleep and waking up have separate receipts for one sleep.
-      const latest=[...new Map(rows.map(row=>[row.record.id,row.record])).values()];
-      if (before.length===latest.length && latest.every(r=>before.some(old=>old.id===r.id && old.updatedAt===r.updatedAt))) return;
-      state.records=existing.filter(r=>!speaker(r)).concat(latest).sort((a,b)=>a.startAt.localeCompare(b.startAt));
+      const latest=[...new Map([...rows,...turns].filter(row=>row.record).map(row=>[row.record.id,row.record])).values()];
+      const incoming=turns.filter(turn=>!state.turns.some(t=>t.id===turn.id));
+      const changed=latest.some(r=>!existing.some(old=>old.id===r.id && old.updatedAt===r.updatedAt));
+      if (!incoming.length && !changed && before.length===latest.filter(speaker).length) return;
+      state.records=existing.filter(r=>!speaker(r) && !latest.some(item=>item.id===r.id)).concat(latest)
+        .sort((a,b)=>a.startAt.localeCompare(b.startAt));
       for (const turn of state.turns) {
         if (before.some(old=>old.id===turn.recordId) && !latest.some(r=>r.id===turn.recordId)) {
           turn.recordId=null;
           turn.recordIds=[];
         }
       }
-      for (const {record,...turn} of rows) if (turn.id && !state.turns.some(t=>t.id===turn.id)) state.turns.push(turn);
-      renderRecords();
+      for (const {record,...turn} of [...rows,...turns]) if (turn.id && !state.turns.some(t=>t.id===turn.id)) state.turns.push(turn);
+      state.turns.sort((a,b)=>new Date(a.time)-new Date(b.time));
+      if (!chat) renderRecords();
       renderHomeRail();
       renderThreads();
-      if (latest.some(r=>!before.some(old=>old.id===r.id))) toast('小爱音箱记录已同步');
+      const newest=incoming.at(-1);
+      if (newest && state.thread!==newest.threadId) {
+        const button=$('#voice-thread');
+        button.classList.remove('hidden');
+        button.dataset.target=newest.threadId;
+        // Do not replace an existing conversation, recording, image or draft.
+        if (chat && !state.turns.some(t=>t.threadId===state.thread) && !state.voice && !state.retryTurn &&
+            !state.imageId && !$('#chat-input').value) selectThread(newest.threadId);
+      }
+      if (turns.some(t=>t.threadId===state.thread)) showThreadMessages(state.thread);
+      if (!chat && changed) toast('小爱音箱记录已同步');
     } catch { /* A temporary network error must not clear the timeline. */ }
-    finally { if (valid()) feedTimer=setTimeout(update,Date.now()<fastUntil?1800:6000); }
+    finally { if (valid()) feedTimer=setTimeout(update,Date.now()<fastUntil?2000:chat && !state.turns.some(t=>isVoice(t.id))?20000:6000); }
   }
   update();
 }
@@ -958,7 +976,7 @@ function renderMessages() {
         ${parsed}
         ${library.cards(message.turnId)}
         ${message.draft && message.turnId && !records.length ? `<button class="ask-again" data-recover-turn="${escapeHtml(message.turnId)}">核对补记</button>` : ''}
-        <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
+        <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : message.speaker?'小爱音箱 · ':''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
     container.appendChild(wrapper);
   }
@@ -976,10 +994,16 @@ function pushMessage(role, content, extra = {}) {
   renderMessages();
 }
 
+function isVoice(id) { return /^a10a1...-....-8/.test(id); }
+$('#voice-thread').onclick=()=>{
+  if (state.voice || state.sending || state.imageId || $('#chat-input').value || state.retryTurn)
+    return toast('请先完成当前输入，再打开音箱对话');
+  selectThread($('#voice-thread').dataset.target);
+};
 function renderThreads() {
   const threads = new Map();
   for (const turn of state.turns) {
-    const title = threads.get(turn.threadId)?.title || turn.question;
+    const title = threads.get(turn.threadId)?.title || (isVoice(turn.id)?'小爱音箱 · ':'')+turn.question;
     threads.delete(turn.threadId);
     threads.set(turn.threadId,{title,time:turn.time});
   }
@@ -995,13 +1019,19 @@ function selectThread(id) {
   library.attach(null);
   state.retryTurn = null;
   setChatInput('');
-  state.messages = state.turns.filter(turn => turn.threadId === id).flatMap(turn => [
-    {role:'user',content:turn.question,time:turn.time},
-    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,recordIds:turn.recordIds || (turn.recordId ? [turn.recordId] : [])},
+  showThreadMessages(id);
+  renderThreads();
+}
+function showThreadMessages(id) {
+  if ($('#voice-thread').dataset.target===id) $('#voice-thread').classList.add('hidden');
+  const turns=state.turns.filter(turn=>turn.threadId===id);
+  const last=new Map(turns.filter(t=>isVoice(t.id)&&t.recordId).map(t=>[t.recordId,t.id]));
+  state.messages = turns.flatMap(turn => [
+    {role:'user',content:turn.question,time:turn.time,speaker:isVoice(turn.id)},
+    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,recordIds:last.has(turn.recordId) && last.get(turn.recordId)!==turn.id ? [] : turn.recordIds || (turn.recordId ? [turn.recordId] : [])},
   ]);
   if (!state.messages.length) resetChat();
   else renderMessages();
-  renderThreads();
 }
 
 async function sendMessage(raw) {

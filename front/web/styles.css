@@ -755,3 +755,13 @@ button:disabled { opacity:.55; cursor:wait; }
  #image-detail .button { padding-inline:10px; }
  .composer { gap:2px; }
 }
+#voice-thread {
+  align-self: center;
+  flex: none;
+  padding: 9px 16px;
+  margin: 6px 8px 0;
+  border-radius: 18px;
+  color: var(--pink-deep);
+  background: var(--pink-faint);
+  font-size: 13px;
+}

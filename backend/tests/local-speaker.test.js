@@ -167,3 +167,42 @@ test('自然陈述可记奶量、跨日睡眠时长及入睡和醒来，忽略�
   assert.equal(parse('宝宝醒来了').kind,'wake');
   for(const q of ['宝宝没睡着','宝宝睡了吗','宝宝刚才睡了一小时吗','宝宝喝奶了100毫升？','宝宝要睡一个小时','宝宝刚才没喝奶100毫升','宝宝睡了多久','我睡了一小时','宝宝睡了0分钟','宝宝睡了半天','宝宝睡了48小时','宝宝喝奶了100毫升又睡了一小时','宝宝睡了一个小时再喂奶','宝宝喝奶了100毫升够不够']) assert.equal(parse(q),null,q);
 });
+
+test('小漪只接收近期宝宝口述及相关改口，保留原句，过滤无关对话',async()=>{
+  const {voiceInput}=await import('../speaker-chat.js');
+  const parse=(query,time=1000)=>voiceInput({query,time},500,2000);
+  assert.equal(parse('小爱同学，宝宝刚才睡了一个小时').text,'宝宝刚才睡了一个小时');
+  assert.ok(parse('不对，是半小时').fix);
+  for(const text of ['我睡了一小时','记录会议一个小时','宝宝睡了吗','播放宝宝睡眠音乐','宝宝喝了多少奶','不要记录宝宝睡了半小时','打开卧室灯','宝宝明天要睡一小时','验证码是123456']) assert.equal(parse(text),null,text);
+  assert.equal(parse('宝宝睡了一小时',500),null);
+});
+
+test('开启小漪后音箱原话进入同一对话，重轮询不重写，过滤无关内容',async()=>{
+  const baby=randomUUID(),account=randomUUID(),turns=[],events=[],prompts=[];
+  const device={id:'speaker',key:'device',name:'卧室'};
+  const rows=[];
+  const cloud={loginCode:async()=>({image:'png'}),scan:async()=>({uid:'mi',devices:[device]}),recent:async()=>rows};
+  const db={query:async(sql,args)=>{
+    if (sql.startsWith('insert into baby_record.records')) events.push(args[2]);
+    if (sql.startsWith('select id from baby_record.chat_turns')) return {rowCount:0,rows:[]};
+    if (sql.startsWith('insert into baby_record.chat_turns')) turns.push(args);
+    return {rowCount:1,rows:sql.startsWith('insert into baby_record.sessions')?[{expiresAt:new Date(Date.now()+60000)}]:[]};
+  }};
+  const bridge=createBridge((hash,account,fn)=>fn(db),r=>({...r,id:randomUUID()}),cloud,5,
+    async (_,thread,text)=>{prompts.push(text);return {action:'add',kind:'sleep',value:60};});
+  const call=(method,body={})=>bridge(fn=>fn(db,{id:account}),account,'web',method,body);
+  const {id}=await call('POST',{action:'login',baby});
+  const state=await call('POST',{action:'bind',baby,id,devices:['device'],voiceChat:true});
+  assert.equal(state.voiceChat,true);
+  await new Promise(r=>setTimeout(r,20));
+  const time=Date.now();
+  rows.push({query:'小爱同学，宝宝刚才睡了一个小时',time},{query:'播放儿歌',time:time-1});
+  await new Promise(r=>setTimeout(r,40));
+  await call('DELETE',{id});
+  assert.deepEqual(prompts,['宝宝刚才睡了一个小时']);
+  assert.equal(turns.length,1);
+  assert.equal(turns[0][0],baby);
+  assert.equal(turns[0][3],prompts[0]);
+  assert.equal(turns[0][5],events[0].id);
+  assert.equal(+turns[0][6],time);
+});

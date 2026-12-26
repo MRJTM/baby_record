@@ -22,3 +22,16 @@ test('中转只访问本机音箱配置，按账号、请求和方向隔离，�
   for (const patch of [{expires:1},{method:'PUT'},{body:{action:'other'}}])
     await assert.rejects(handleEnvelope(keys,{...row,request:keys.cipher({...envelope,...patch},id,account,'request')},send));
 });
+
+test('手机端启用小漪的选择通过中转到达 Mac，旧版绑定默认关闭',async()=>{
+  const keys=relayKeys(randomBytes(32).toString('hex'));
+  for (const opt of [true,false,undefined,'true']) {
+    const id=randomUUID(),account=randomUUID(),browser=randomUUID();
+    const body={action:'bind',id:randomUUID(),baby:randomUUID(),devices:[randomUUID()],voiceChat:opt};
+    const request=keys.cipher({method:'POST',browser,expires:Date.now()+30000,body},id,account,'request');
+    await handleEnvelope(keys,{id,account_id:account,request},async (url,opts)=>{
+      assert.equal(JSON.parse(opts.body).voiceChat,opt===true);
+      return Response.json({state:'active'});
+    });
+  }
+});

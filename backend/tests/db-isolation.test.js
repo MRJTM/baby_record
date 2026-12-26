@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { authorizeSpeaker, grantHash, recordSpeakerEvent } from '../xiaoai.js';
+import { voiceInput, speakerChat } from '../speaker-chat.js';
 import { parseSpeakerEvent } from '../local-speaker.js';
 
 // Run with npm test. The fixture lives entirely inside a rolled-back transaction.
@@ -127,6 +128,49 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     assert.match(repeated.response.to_speak.text,/未重复记录/);
     const sleeps=await rows("select data from baby_record.records where baby_id=$1 and data->>'type'='sleep' and data->>'startAt'>='2026-12-26T15:59:00'",[second]);
     assert.deepEqual(sleeps.map(r=>[r.data.startAt,r.data.endAt]),[['2026-12-26T15:59:00','2026-12-26T16:59:00']]);
+    const voice=async(query,clock,plan)=>{
+      const time=Date.parse('2026-12-27T'+clock+':00+08:00');
+      const input=voiceInput({query,time},time-1,time);
+      assert.ok(input,query);
+      return speakerChat(fn=>fn(db),scope,input,parseSpeakerEvent({query,time},time-1,time),
+        (item,old)=>({...old,...item,id:old?.id||randomUUID(),updatedAt:clock}),
+        async (_,thread,question,{speaker})=>{
+          assert.equal(question,input.text);
+          assert.ok(!JSON.stringify(speaker).includes(scope.secret));
+          if (plan?.action==='correct') assert.ok(speaker.recent.length);
+          return plan;
+        });
+    };
+    const voiceRecords=()=>rows("select data from baby_record.records where baby_id=$1 and data->>'startAt'>='2026-12-27'",[second]);
+    const voiceTurns=()=>rows("select question,record_id,thread_id from baby_record.chat_turns where baby_id=$1 and id::text like 'a10a1___-____-8%' order by created_at",[second]);
+    const say='小爱同学，宝宝刚才睡了一个小时';
+    await voice(say,'15:59',{action:'add',kind:'sleep',value:60});
+    await voice(say,'15:59',null);
+    const [{data:nap}]=await voiceRecords();
+    assert.equal(nap.startAt,'2026-12-27T14:59:00');
+    assert.match(await voice('刚刚宝宝睡了一小时','16:00',{action:'repeat',kind:'sleep',value:60}),/重叠/);
+    assert.match(await voice('不对，是半小时','16:01',{action:'correct',kind:'sleep',value:30}),/已更正/);
+    const turns=await voiceTurns();
+    assert.deepEqual(turns.map(t=>t.question),['宝宝刚才睡了一个小时','刚刚宝宝睡了一小时','不对，是半小时']);
+    assert.equal(new Set(turns.map(t=>t.thread_id)).size,1);
+    assert.deepEqual(turns.map(t=>t.record_id),[nap.id,null,nap.id]);
+    assert.deepEqual((await voiceRecords()).map(({data:d})=>[d.id,d.startAt,d.endAt]),[[nap.id,'2026-12-27T15:29:00','2026-12-27T15:59:00']]);
+    assert.match(await voice('不对，是四十分钟','16:02',{action:'correct',kind:'sleep',value:90}),/没改/);
+    await rows("update baby_record.records set data=data-'voiceThread' where baby_id=$1 and id=$2",[second,nap.id]);
+    assert.match(await voice('不对，是四十分钟','16:03',null),/没改/);
+    assert.equal(await voice('不对，是五十分钟','16:10',null),null);
+    assert.match(await voice('小宝宝睡了十分钟','16:15',null),/10 分钟/);
+    assert.match(await voice('宝宝刚才喝了100毫升奶','16:16',null),/100 毫升/);
+    assert.match(await voice('不对，是一百二十毫升','16:17',{action:'correct',kind:'bottle',value:120}),/120 毫升/);
+    assert.match(await voice('宝宝尿了','16:18',{action:'add',kind:'wet'}),/小便/);
+    assert.match(await voice('宝宝睡着了','16:19',null),/入睡/);
+    assert.match(await voice('宝宝醒了','16:30',null),/11 分钟/);
+    assert.equal((await voiceRecords()).length,5);
+    assert.match(await voice('宝宝睡了一个小时，不对，是半小时','17:25',{action:'add',kind:'sleep',value:30}),/30 分钟/);
+    assert.equal((await voiceRecords()).length,6);
+    await identify(b.token);
+    assert.deepEqual(await voiceTurns(),[]);
+    await identify(a.token);
     await authorizeSpeaker(db,scope,a.account,second,false);
     await identify(grantHash(scope));
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);

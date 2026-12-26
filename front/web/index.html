@@ -224,7 +224,7 @@
       <div class="mi-info">
         <strong>试着对小爱同学说</strong>
         <p class="image-hint" id="mi-examples">记录宝宝喝奶一百二十毫升</p>
-        <p class="image-hint">开启后，家庭 Mac 每隔约 2 秒读取所选音箱最近的云端对话文字。<span id="mi-scope"></span>音箱旁的任何人都能记，其他对话不保存、不发给 AI。请先征得家人同意。</p>
+        <p class="image-hint">开启后，家庭 Mac 每隔约 2 秒读取所选音箱最近的云端对话文字。<span id="mi-scope"></span>音箱旁的任何人都能记，请先征得家人同意。</p>
         <p class="image-hint">家庭试用 · 使用非官方接口。Mac 需保持唤醒并联网。授权最长 7 天，退出成长记仍会同步。小米凭据只保留在 Mac 内存中，服务重启或登录失效后需重新扫码。</p>
       </div>
     </div>
@@ -332,6 +332,7 @@
               <div class="chat-actions"><button class="text-button" id="show-history"><svg><use href="#i-history"></use></svg>历史</button><button class="text-button" id="new-chat"><svg><use href="#i-plus"></use></svg>新对话</button></div>
             </header>
 
+            <button class="text-button hidden" id="voice-thread">小爱音箱有新对话 · 点击查看</button>
             <div class="messages" id="messages" aria-live="polite"></div>
 
             <div class="chat-bottom">
