@@ -534,7 +534,6 @@ function switchView(view) {
   $('#view-title').textContent = VIEW_COPY[view][0];
   $('#view-subtitle').textContent = VIEW_COPY[view][1];
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
-  if (view === 'agent') window.prepareVoice?.();
   if (view === 'analytics') renderAnalytics();
   if (view === 'records') renderRecords();
 }
@@ -1120,7 +1119,7 @@ function showVoice(message = '') {
   button.dataset.phase = phase || 'idle';
   button.classList.toggle('listening',phase === 'listening');
   button.setAttribute('aria-pressed',String(pressed));
-  $('span',button).textContent = pressed ? '松开结束' : '按住说话';
+  if (!button.disabled) $('span',button).textContent = pressed ? '松开结束' : '按住说话';
   $('#voice-status').textContent = message;
   $('#voice-panel').classList.toggle('hidden',!message);
 }
@@ -1156,10 +1155,9 @@ function waitForTranscript(voice) {
   clearTimeout(voice.timer);
   voice.phase = 'finishing';
   detachPress(voice);
-  const loading = voice.recognition.loading;
-  showVoice(loading ? '已停止收音，正在加载中文语音包…' : '正在转成文字…');
+  showVoice('正在转成文字…');
   // Allow a longer decode only when capture has explicitly ended.
-  const timeout = voice.ended ? 250 : loading && voice.audioEnded ? 90000 :
+  const timeout = voice.ended ? 250 :
     voice.audioEnded ? (voice.recognition.recording ? 12000 : 4000) : 1500;
   voice.timer = setTimeout(() => {
     if (state.voice === voice) cancelVoice(voice.heard ? '已保留识别到的文字，请核对后发送' : '没有识别到文字，请重新按住说话');
@@ -1203,7 +1201,7 @@ function startVoice(pointerId, bounds, touch = false) {
   const retainedAudio = state.voice?.recognition.pendingAudio;
   const previousRange = state.voice?.range;
   if (state.voice?.phase === 'finishing') cancelVoice('',retainedAudio);
-  if (state.voice || state.view !== 'agent' || document.hidden) return;
+  if (state.voice || state.view !== 'agent' || document.hidden || $('#voice-button').disabled) return;
   const Recognition = window.voiceEngine ? window.voiceEngine() : window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
   const initial = input.value;
@@ -1235,9 +1233,9 @@ function startVoice(pointerId, bounds, touch = false) {
     recognition.continuous = true;
     const listeningHint = () => {
       if (recognition.recording) return '可以说话了，松手后转成文字';
-      return recognition.loading ? '可以说话了，正在加载本机中文语音包…' : '可以说话了，松开结束';
+      return '正在听，松开结束';
     };
-    recognition.onmodechange = recognition.onmodelready = () => {
+    recognition.onmodechange = () => {
       if (state.voice !== voice) return;
       if (voice.phase === 'listening') showVoice(listeningHint());
       if (voice.phase === 'finishing') waitForTranscript(voice);
@@ -1289,8 +1287,8 @@ function startVoice(pointerId, bounds, touch = false) {
       if (state.voice !== voice) return;
       if (voice.heard && voice.phase === 'finishing') return cancelVoice();
       const errors = {
-        'model':'语音包加载失败，请重试或在宝宝头像里切换浏览器识别',
         'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
+        'model':'本机语音中断，请重新按住说话',
         'service-not-allowed':'浏览器未启用语音识别',
         'audio-capture':'无法打开话筒，请检查是否被占用',
         'decode':'这次没能读取录音，请重新按住说话',
@@ -1367,7 +1365,6 @@ function bindHoldToTalk() {
   document.addEventListener('freeze',interrupt);
   window.addEventListener('blur',interrupt);
   window.addEventListener('pagehide',interrupt);
-  window.addEventListener('pageshow',() => { if (state.babyId && state.view === 'agent') window.prepareVoice?.(); });
 }
 
 function bindEvents() {

@@ -1,28 +1,64 @@
-// On iPhone, use a fresh microphone stream for each press. Only the decoder
-// is reused. PCM is passed to a same-origin worker, never to an HTTP endpoint.
+// Local mode reuses only the decoder. Each press owns its microphone stream.
+// Browser dictation may use the platform's speech service.
 (() => {
   const select = document.querySelector('#speech-mode');
-  const liveAudio = window.AudioContext && window.AudioWorkletNode;
+  const liveAudio = window.AudioContext && (window.AudioWorkletNode || AudioContext.prototype.createScriptProcessor);
   const recordedAudio = window.MediaRecorder && window.OfflineAudioContext;
   const available = !!(navigator.mediaDevices?.getUserMedia && (liveAudio || recordedAudio) &&
     window.Worker && window.WebAssembly && window.DecompressionStream);
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const nativeAvailable = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   const modeKey = 'baby_record_voice_mode';
-  select.value = !nativeAvailable ? 'device' : localStorage.getItem(modeKey) || (ios ? 'device' : 'system');
+  // Use the browser's live dictation API on a cold start, including iOS.
+  // Never switch a user's explicit local-only choice to a network recognizer.
+  const saved = localStorage.getItem(modeKey);
+  select.value = !nativeAvailable ? 'device' : !available ? 'system' :
+    ['device','system'].includes(saved) ? saved : 'auto';
   if (available && nativeAvailable) document.querySelector('#speech-setting').classList.remove('hidden');
   select.onchange = () => {
     localStorage.setItem(modeKey,select.value);
-    window.prepareVoice();
+    if (select.value === 'system') resetDecoder();
+    else {
+      preparationStatus(statusText, statusFailed);
+      prepareVoice(true);
+    }
   };
-  let decoder, loadTimer, ready = false, active, nextId = 0;
+  let decoder, loadTimer, stallTimer, ready = false, active, nextId = 0;
+  const preparation = document.querySelector('#speech-preparation');
+  const message = document.querySelector('#speech-progress');
+  const retry = document.querySelector('#speech-retry');
+  const switchMode = document.querySelector('#speech-browser');
+  const mic = document.querySelector('#voice-button');
+
+  let statusText = '', statusFailed = false;
+  function preparationStatus(text = '', failed = false) {
+    mic.dataset.localReady = String(ready);
+    statusText = text;
+    statusFailed = failed;
+    // Loading in auto mode must never disable the browser recognizer or
+    // overwrite the label of a press that is already in progress.
+    if (!preparation || mic.getAttribute('aria-pressed') === 'true') return;
+    if (select.value !== 'device') text = '';
+    preparation.classList.toggle('hidden',!text);
+    message.textContent = text;
+    retry.hidden = !failed;
+    switchMode.hidden = !nativeAvailable;
+    mic.disabled = !!text;
+    mic.querySelector('span').textContent = text ? (failed ? '未就绪' : '准备中…') : '按住说话';
+  }
+
+  if (retry) retry.onclick = () => prepareVoice(true);
+  if (switchMode) switchMode.onclick = () => {
+    select.value = 'system';
+    select.onchange();
+  };
 
   function resetDecoder() {
     clearTimeout(loadTimer);
+    clearTimeout(stallTimer);
     decoder?.terminate();
     decoder = null;
     ready = false;
+    preparationStatus();
   }
 
   function prepare() {
@@ -31,19 +67,31 @@
     decoder = worker;
     const fail = () => {
       if (decoder !== worker) return;
-      resetDecoder();
       active?.onerror({error:'model'});
+      resetDecoder();
+      preparationStatus('本机语音准备失败，可重试',true);
     };
     worker.onerror = fail;
-    loadTimer = setTimeout(fail,90000);
+    const watch = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(fail,15000);
+    };
+    preparationStatus('正在准备本机语音…');
+    watch();
+    loadTimer = setTimeout(fail,60000);
     worker.onmessage = ({data}) => {
       if (decoder !== worker) return;
       if (data.failed) return fail();
+      if (data.progress != null && !ready) {
+        watch();
+        preparationStatus(data.progress >= 100 ? '正在启动本机识别…' : '下载中文语音包 ' + data.progress + '%');
+        return;
+      }
       if (data.ready) {
         clearTimeout(loadTimer);
+        clearTimeout(stallTimer);
         ready = true;
-        active?.flush();
-        active?.onmodelready();
+        preparationStatus();
       } else if (active?.id === data.id) active.result(data);
       else if (data.final && data.text && data.id === active?.previousId) {
         // Worker messages stay in order. Complete the preceding phrase before
@@ -54,19 +102,23 @@
   }
 
   // Prepare only public decoder assets. Never open a stream or an audio
-  // context before the press. A failed warm-up is retried on demand.
-  window.prepareVoice = () => {
-    if (!available || select.value !== 'device' || document.hidden ||
-        !navigator.onLine || navigator.connection?.saveData) return;
-    try { prepare(); } catch { resetDecoder(); }
-  };
+  // context before the press. Start before the account request, including
+  // on the login page, and reuse the same worker across all chat sessions.
+  function prepareVoice(manual = false) {
+    if (!available || select.value === 'system' || document.hidden || decoder) return;
+    if (!navigator.onLine) return preparationStatus('请联网准备本机语音',true);
+    if (!manual && navigator.connection?.saveData) return preparationStatus('节省流量模式，语音包未下载',true);
+    try { prepare(); } catch {
+      resetDecoder();
+      preparationStatus('本机语音准备失败，可重试',true);
+    }
+  }
 
   const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
 
   class DeviceSpeech {
     id = ++nextId;
     queue = [];
-    get loading() { return !ready; }
     get pendingId() { return this.stopped ? this.id : null; }
     get pendingAudio() { return this.stopped && !this.started ? this : null; }
     get needed() { return active === this || active?.previousAudio === this; }
@@ -91,13 +143,12 @@
           try { this.startBackup(); } catch { this.backup = null; }
         }
         if (this.backup) this.onaudiostart();
-        this.startTimer = setTimeout(() => this.recordInstead(), 160);
+        this.startTimer = setTimeout(() => this.tryLiveFallback(), 120);
         worklet.then(loaded => {
-          if (!this.capturing || this.recording) return;
-          if (!loaded) return this.recordInstead();
+          if (!this.capturing || this.recording || this.processor) return;
+          if (!loaded) return this.tryLiveFallback();
           this.connectAudio();
-        }).catch(() => this.recordInstead());
-        prepare();
+        }).catch(() => this.tryLiveFallback());
       }).catch(error => {
         if (this.capturing) this.onerror({error:error.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture'});
       });
@@ -120,21 +171,45 @@
       this.node = new AudioWorkletNode(context,'voice-capture');
       this.node.onprocessorerror = () => {
         if (this.rate) this.onerror({error:'audio-capture'});
-        else this.recordInstead();
+        else this.tryLiveFallback();
       };
-      this.node.port.onmessage = ({data}) => {
-        if (!this.capturing || this.recording) return;
-        if (!this.rate) {
-          clearTimeout(this.startTimer);
-          this.rate = context.sampleRate;
-          if (ready) this.flush();
-          if (this.backup) this.discardBackup();
-          else this.onaudiostart();
-        }
-        if (this.started) this.send(data);
-        else this.queue.push(data);
-      };
+      this.node.port.onmessage = ({data}) => this.receive(data);
       this.source.connect(this.node).connect(context.destination);
+    }
+
+    // A slow worklet download should not turn a whole utterance into a
+    // post-release clip. WebKit can still supply live PCM on the main thread.
+    tryLiveFallback() {
+      if (!this.capturing || this.recording || this.rate || this.processor) return;
+      const ctx = this.context;
+      if (!ctx?.createScriptProcessor) return this.recordInstead();
+      clearTimeout(this.startTimer);
+      try {
+        this.source?.disconnect();
+        if (this.node) {
+          this.node.port.close();
+          this.node.disconnect();
+          this.node = null;
+        }
+        this.source ||= ctx.createMediaStreamSource(this.stream);
+        this.processor = ctx.createScriptProcessor(1024,1,1);
+        this.processor.onaudioprocess = event => this.receive(event.inputBuffer.getChannelData(0).slice());
+        this.source.connect(this.processor).connect(ctx.destination);
+        this.startTimer = setTimeout(() => this.recordInstead(),300);
+      } catch { this.recordInstead(); }
+    }
+
+    receive(data) {
+      if (!this.capturing || this.recording) return;
+      if (!this.rate) {
+        clearTimeout(this.startTimer);
+        this.rate = this.context.sampleRate;
+        this.flush();
+        if (this.backup) this.discardBackup();
+        else this.onaudiostart();
+      }
+      if (this.started) this.send(data);
+      else this.queue.push(data);
     }
 
     startBackup() {
@@ -230,6 +305,11 @@
         this.node.port.close();
         this.node.disconnect();
       }
+      if (this.processor) {
+        this.processor.onaudioprocess = null;
+        this.processor.disconnect();
+        this.processor = null;
+      }
       this.context?.close().catch(() => {});
       this.context = this.node = this.source = null;
     }
@@ -265,8 +345,15 @@
   }
 
   window.voiceEngine = () => {
-    if (available && select.value === 'device') return DeviceSpeech;
+    // Snapshot the engine only once per press. A mid-sentence download
+    // completion is used on the next press, never in this one.
+    if (ready && select.value !== 'system') return DeviceSpeech;
+    if (select.value === 'device') return null;
     return window.SpeechRecognition || window.webkitSpeechRecognition;
   };
   window.addEventListener('pagehide',resetDecoder);
+  window.addEventListener('pageshow',event => { if (event.persisted) prepareVoice(); });
+  window.addEventListener('online',() => prepareVoice());
+  document.addEventListener('visibilitychange',() => { if (!document.hidden) prepareVoice(); });
+  prepareVoice();
 })();

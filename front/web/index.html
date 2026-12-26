@@ -180,7 +180,7 @@
       <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
       <button class="install-help" type="button" data-install>添加到主屏幕</button>
       <label id="speech-setting" class="hidden">语音输入
-        <select id="speech-mode"><option value="device">本机中文识别</option><option value="system">浏览器识别</option></select>
+        <select id="speech-mode"><option value="auto">自动（本机优先）</option><option value="device">本机中文识别</option><option value="system">浏览器识别</option></select>
       </label>
       <div class="sheet-actions"><button id="import-old" class="text-button">导入旧记录</button><button class="text-button" id="signout">退出登录</button></div>
       <p class="error" role="alert"></p>
@@ -292,6 +292,11 @@
             <div class="messages" id="messages" aria-live="polite"></div>
 
             <div class="chat-bottom">
+              <div id="speech-preparation" class="hidden">
+                <span id="speech-progress" role="status"></span>
+                <button type="button" id="speech-retry" hidden>重试</button>
+                <button type="button" id="speech-browser" hidden>用浏览器识别</button>
+              </div>
               <div id="voice-panel" class="hidden"><span id="voice-status" role="status"></span></div>
               <div class="quick-prompts" id="quick-prompts">
                 <button data-prompt="母乳喂养，从 10 点 50 到 11 点 20">🍼 母乳喂养，10:50–11:20</button>

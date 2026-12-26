@@ -588,7 +588,11 @@ button:disabled { opacity:.55; cursor:wait; }
   #voice-button svg { width:16px; height:16px; }
 }
 #voice-panel { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:44px; padding:0 6px; color:#94324c; font-size:13px; line-height:1.5; }
-#voice-panel:not(.hidden) + .quick-prompts { display:none; }
+#voice-button:disabled { opacity:.65; }
+#speech-preparation { display:flex; align-items:center; min-height:44px; padding:0 6px; color:var(--muted); gap:8px; font-size:13px; }
+#speech-progress { flex:1; }
+#speech-preparation button { flex:none; color:var(--pink-deep); font-weight:600; min-height:44px; }
+#speech-preparation:not(.hidden) ~ .quick-prompts, #voice-panel:not(.hidden) + .quick-prompts { display:none; }
 
 /* 小漪的回复 */
 .message-body { min-width:0; overflow-wrap:anywhere; }

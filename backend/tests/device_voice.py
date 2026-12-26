@@ -32,6 +32,7 @@ with sync_playwright() as pw:
 
         page.route("**/api/babies/b/agent", answer)
         page.add_init_script("""Object.defineProperty(navigator,'userAgent',{value:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'});
+          localStorage.setItem('baby_record_voice_mode','device');
           window.webkitSpeechRecognition=class { constructor(){ throw Error('unexpected browser recognizer'); } };
           window.tracks=[];
           Object.defineProperty(navigator,'mediaDevices',{value:{
@@ -63,6 +64,7 @@ with sync_playwright() as pw:
             page.wait_for_timeout(100)
         assert len(models)==1 and page.evaluate("tracks.length===0"), (models, errors)
 
+        expect(mic).to_be_enabled()
         def press(i):
             page.evaluate("i=>{window.which=i}",i)
             box = mic.bounding_box()
@@ -84,10 +86,15 @@ with sync_playwright() as pw:
             press(i)
             expect(mic).to_have_attribute("data-phase","listening")
             duration=page.evaluate("wavs[which].duration")
+            if i==0:
+                expect(entry).not_to_have_value("",timeout=4000)
+                expect(mic).to_have_attribute("data-phase","listening")
+                assert page.evaluate("tracks.at(-1).readyState==='live'")
+                print(browser.name,"interim before release:",entry.input_value(),flush=True)
             page.wait_for_timeout(round(duration*1000+50))
             page.mouse.up()
             stopped()
-            expect(mic).to_have_attribute("data-phase","idle", timeout=95000)
+            expect(mic).to_have_attribute("data-phase","idle", timeout=12000)
             result = entry.input_value()
             print(browser.name,i+1,result,page.locator("#voice-status").text_content(),flush=True)
             assert result==("，".join(samples[:2]) if i==1 else samples[i]), (result, errors)
@@ -103,22 +110,23 @@ with sync_playwright() as pw:
             stopped()
         expect(mic).to_have_attribute("data-phase","idle")
         expect(entry).to_have_value("，".join(samples[:2]))
-        # Simulate two independent iOS startup failures with a live mic.
-        # A stalled promise may not prevent PCM delivery, but a stalled
-        # worklet must switch to local recording without waiting for the network.
-        for scenario in ("resume", "worklet"):
+        # The second live path must show text while still holding. Only if
+        # neither path works should a recorded clip be used.
+        for scenario in ("resume", "worklet", "both"):
+
             page.evaluate("""scenario=>{
                 const proto = AudioContext.prototype;
                 const worklet = Object.getPrototypeOf(generator.audioWorklet);
-                window.original ||= {resume: proto.resume, module: worklet.addModule};
+                window.original ||= {resume: proto.resume, module: worklet.addModule, processor:proto.createScriptProcessor};
                 proto.resume = scenario === 'resume' ? () => new Promise(()=>{}) : original.resume;
-                worklet.addModule = scenario === 'worklet' ? () => new Promise(()=>{}) : original.module;
+                worklet.addModule = scenario !== 'resume' ? () => new Promise(()=>{}) : original.module;
+                proto.createScriptProcessor = scenario === 'both' ? undefined : original.processor;
             }""",scenario)
             entry.fill("")
             entry.blur()
             press(0)
             expect(mic).to_have_attribute("data-phase","listening",timeout=1500)
-            if scenario == "worklet":
+            if scenario == "both":
                 page.evaluate("""()=>{
                   window.resultsAfterRelease=[];
                   const engine=state.voice.recognition;
@@ -129,12 +137,16 @@ with sync_playwright() as pw:
                   };
                 }""")
                 expect(page.locator("#voice-status")).to_contain_text("松手后转成文字")
+            elif scenario == "worklet":
+                expect(entry).not_to_have_value("",timeout=4000)
+                assert page.evaluate("!!state.voice.recognition.processor && tracks.at(-1).readyState==='live'")
+                print(browser.name,"worklet blocked, interim before release:",entry.input_value(),flush=True)
             page.wait_for_timeout(round(page.evaluate("wavs[0].duration")*1000+50))
             page.mouse.up()
             stopped()
             expect(mic).to_have_attribute("data-phase","idle")
             expect(entry).to_have_value(samples[0])
-            if scenario == "worklet":
+            if scenario == "both":
                 assert page.evaluate("resultsAfterRelease")==[True]
             print(browser.name, scenario, "blocked, transcript recovered", flush=True)
         # The recorder emits its last chunk asynchronously, even after tracks stop.
@@ -150,6 +162,7 @@ with sync_playwright() as pw:
         expect(entry).to_have_value("，".join(samples[:2]))
         page.evaluate("""()=>{
             AudioContext.prototype.resume = original.resume;
+            AudioContext.prototype.createScriptProcessor = original.processor;
             Object.getPrototypeOf(generator.audioWorklet).addModule = original.module;
         }""")
         # A release during the permission request must also close its late track.

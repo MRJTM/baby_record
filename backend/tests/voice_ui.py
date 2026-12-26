@@ -45,6 +45,12 @@ with sync_playwright() as pw:
             ),
         )
         page.add_init_script("""localStorage.setItem('baby_record_voice_mode','system');
+        Object.defineProperty(navigator,'userAgent',{value:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'});
+        window.speechWorkers=0;
+        const RealWorker=window.Worker;
+        window.Worker=class extends RealWorker {
+          constructor(url,options) { super(url,options);if(String(url).includes('speech/')) window.speechWorkers++; }
+        };
         window.sessions=[]; window.fakeSpeech=class {
           constructor(){window.sessions.push(this);window.last=this;this.aborts=0}
           start(){ if (window.failStart) throw Error('startup'); }
@@ -79,6 +85,8 @@ with sync_playwright() as pw:
         entry = page.locator("#chat-input")
         js = page.evaluate
         expect(mic).to_be_visible()
+        expect(page.locator("#speech-mode")).to_have_value("system")
+        assert js('speechWorkers===0')
         expect(
             page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')
         ).to_have_attribute("content", "default")
@@ -164,7 +172,8 @@ with sync_playwright() as pw:
         hold()
         js('last.result("瓶");last.result("瓶喂九十")')
         expect(entry).to_have_value("刚才，瓶喂九十")
-        assert js("last.interimResults && last.aborts===0")
+        assert js("last.interimResults && last.aborts===0 && !last.stopped && speechWorkers===0")
+        phase("listening")
         assert nav() == baseline
         finish()
         # A tap during final decoding must never send an interim number.
