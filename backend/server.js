@@ -12,7 +12,8 @@ const hosted = process.env.VERCEL === '1';
 const config = path.join(dir, '.env');
 if (!hosted && existsSync(config)) process.loadEnvFile(config);
 process.env.TZ = 'Asia/Shanghai';
-const { authenticate, withSession, babyData, claimImport, fail, digest } = await import('./database.js');
+const { authenticate, withSession, withSpeakerGrant, babyData, claimImport, fail, digest } = await import('./database.js');
+const { trialConfig, verifiedCommand, grantHash, authorizeSpeaker, recordFeed } = await import('./xiaoai.js');
 const { validId, validJPEG, imageRequest, attachLibrary, readLibrary, linkSources } = await import('./library.js');
 const { ask, reviewTurn } = await import('./agent.js');
 
@@ -258,11 +259,29 @@ async function chat(session, babyId, body) {
 function cookie(res, token) {
   res.setHeader('Set-Cookie', 'baby_record_sid='+token+'; HttpOnly; Path=/api; SameSite=Strict; Max-Age='+(token ? 2592000 : 0)+(hosted ? '; Secure' : ''));
 }
+// The local Node server and Vercel fetch handler must verify identical raw bytes.
+export async function speakerRequest(method,url,headers,stream) {
+  const config=trialConfig();
+  if (!config || method!=='POST' || url.pathname!=='/api/xiaoai' || url.search) fail(404,'接口未启用');
+  const chunks=[];
+  let size=0;
+  for await (const chunk of stream || []) {
+    size+=chunk.length;
+    if (size>32768) fail(413,'请求过长');
+    chunks.push(Buffer.from(chunk));
+  }
+  const command=verifiedCommand(headers,Buffer.concat(chunks),config);
+  if (command.reply) return command.reply;
+  return withSpeakerGrant(grantHash(config),config.account_id,
+    db=>recordFeed(db,config,command,normalizeRecord));
+}
+
 const attempts = [];
 async function api(req,res,url) {
   const route = url.pathname;
   const method = req.method;
   if (method === 'GET' && route === '/api/health') return send(res,200,{ok:true, service:'baby-record',storage:'supabase'});
+  if (route==='/api/xiaoai') return send(res,200,await speakerRequest(method,url,req.headers,req));
   if (req.headers['x-baby-client'] !== '1') fail(403,'请从成长记打开');
   const image = route.match(/^\/api\/babies\/([^/]+)\/images(?:\/([^/]+)(?:\/(preview|recognize))?)?$/);
   const body = await bodyOf(req,image && !image[2] && method==='POST' ? 2460000 : 32000);
@@ -291,13 +310,19 @@ async function api(req,res,url) {
     const data = await session(async (db,user) => {
       const {rows:babies} = await db.query('select id,profile from baby_record.babies order by created_at,id');
       const selected = babies.find(b => b.id === url.searchParams.get('baby')) || babies[0];
-      return { user, babies, current:selected ? await readBaby(db,selected.id) : null,
+      const config=trialConfig();
+      const speakerBaby=config?.account_id===user.id ? config.baby_id : undefined;
+      return { user, babies, speakerBaby, current:selected ? await readBaby(db,selected.id) : null,
         model };
     });
     return send(res,200,data);
   }
   if (!token) fail(401,'请先登录');
   if (!validId(account)) fail(401,'请刷新后重试');
+  const speaker=route.match(/^\/api\/babies\/([a-f0-9-]+)\/xiaoai$/);
+  if (speaker && ['POST','DELETE'].includes(method)) {
+    return send(res,200,await session(db=>authorizeSpeaker(db,trialConfig(),account,speaker[1],method==='POST')));
+  }
   if (image) return send(res,200,await imageRequest(session,image[1],image[2],image[3],method,body));
   if (route === '/api/import' && method === 'POST') {
     const code = cleanText(body.code,80);

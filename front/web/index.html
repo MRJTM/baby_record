@@ -178,6 +178,14 @@
       <button id="open-library" class="button secondary"><svg><use href="#i-album"/></svg>宝宝资料库</button>
       <button id="edit-baby" class="button secondary">编辑当前资料</button>
       <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
+      <section id="speaker-trial" class="hidden">
+        <p class="image-hint">小爱音箱试用 · 授权后，音箱旁的人都可以为当前宝宝记录瓶喂。1 小时后自动关闭，退出账号不会提前关闭。</p>
+        <div class="sheet-actions">
+          <button class="text-button" id="speaker-on">授权 1 小时</button>
+          <button class="text-button" id="speaker-off">关闭音箱记录</button>
+        </div>
+        <p class="image-hint" role="status"></p>
+      </section>
       <button class="install-help" type="button" data-install>添加到主屏幕</button>
       <label id="speech-setting" class="hidden">语音输入
         <select id="speech-mode"><option value="device">本机中文识别</option><option value="system">浏览器识别</option></select>

@@ -43,7 +43,7 @@ function summaryFor(all, day) {
 }
 
 // The on-device recognizer often spells amounts and times with Chinese numerals.
-function spokenNumbers(text) {
+export function spokenNumbers(text) {
   return text.replace(/[零〇一二两三四五六七八九十百]+(?=\s*(?:点|时|分|小时|毫升|ml))|(?<=点)[零〇一二两三四五六七八九十]+/gi, word => {
     const digits = '零一二三四五六七八九';
     word = word.replaceAll('两','二').replaceAll('〇','零');

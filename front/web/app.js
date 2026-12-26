@@ -343,6 +343,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
     if (!data.user) { state.inviteRequired = data.inviteRequired; authMode(false); gate('auth'); return; }
     state.user = data.user;
     state.babies = data.babies;
+    state.speakerBaby = data.speakerBaby;
     state.model = data.model;
     if (data.current) activateBaby(data.current);
     else showProfile();
@@ -363,6 +364,8 @@ function activateBaby(baby) {
   $('#record-form').reset();
   $('#account').close();
   $('#account-name').textContent = state.user.username;
+  $('#speaker-trial').classList.toggle('hidden',!state.speakerBaby || state.speakerBaby!==baby.id);
+  $('#speaker-trial [role=status]').textContent='';
   $('#baby-list').innerHTML = state.babies.map(item => `<button data-baby="${item.id}" class="${item.id === baby.id ? 'active' : ''}">
     <span class="baby-icon">${avatarMarkup(item.profile.avatar,item.profile.name)}</span><span>${escapeHtml(item.profile.name)}<span class="birth-label">${escapeHtml([item.profile.birthDate,item.profile.birthTime].filter(Boolean).join(' '))} 出生</span></span><small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
   for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.innerHTML = avatarMarkup(baby.profile.avatar,baby.profile.name);
@@ -450,6 +453,20 @@ function bindAccount() {
   $('#edit-baby').onclick = () => showProfile(true);
   $('#add-baby').onclick = () => showProfile(false);
   $('#signout').onclick = signout;
+  for (const enabled of [true,false]) {
+    $(enabled?'#speaker-on':'#speaker-off').onclick=async()=>{
+      if (state.babyId!==state.speakerBaby || state.saving) return;
+      if (enabled && !confirm('允许已配置的小爱音箱在接下来 1 小时给「'+state.profile.name+'」记录瓶喂？')) return;
+      const status=$('#speaker-trial [role=status]');
+      try {
+        state.saving=true;
+        status.textContent='正在同步…';
+        const result=await write(babyPath()+'/xiaoai',{},enabled?'POST':'DELETE');
+        status.textContent=result.enabled?'已授权至 '+formatTime(result.expiresAt)+'，刷新页面可查看新记录。':'已关闭音箱记录。';
+      } catch(e) { status.textContent=e.message; }
+      finally { state.saving=false; }
+    };
+  }
   $$('[data-close]').forEach(el => el.onclick=() => el.closest('dialog').close());
   $$('[data-account]').forEach(el => el.onclick=() => {
     if (state.sending || state.saving) return toast('正在保存，请稍候');

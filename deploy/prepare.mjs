@@ -10,10 +10,10 @@ for (const folder of ['front/web/speech','backend','deploy','api']) await mkdir(
 for (const name of webFiles) {
   await copyFile(join(root,'front/web',name),join(out,'front/web',name));
 }
-for (const name of ['server.js','database.js','agent.js','growth.js','harness.js','library.js','supabase-ca.crt','package.json','package-lock.json']) {
+for (const name of ['server.js','database.js','agent.js','growth.js','harness.js','library.js','xiaoai.js','supabase-ca.crt','package.json','package-lock.json']) {
   await copyFile(join(root,'backend',name),join(out,'backend',name));
 }
-for (const file of ['package.json','vercel.json','api/handler.js','deploy/build.mjs','deploy/web-files.mjs']) {
+for (const file of ['package.json','vercel.json','api/handler.js','api/xiaoai.js','deploy/build.mjs','deploy/web-files.mjs']) {
   await copyFile(join(root,file),join(out,file));
 }
 console.log(out);
