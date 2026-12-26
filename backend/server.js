@@ -87,8 +87,6 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.webp': 'image/webp',
-  '.wasm': 'application/wasm',
-  '.txt': 'text/plain; charset=utf-8',
 };
 
 async function serveStatic(res, pathname) {
@@ -337,7 +335,8 @@ export async function handler(req,res) {
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Permissions-Policy','microphone=()');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
   try {
     const origin = (hosted ? 'https://' : 'http://')+req.headers.host;
     if ((!hosted && !['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)) ||

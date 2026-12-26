@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#FFF8F8">
-  <meta name="description" content="宝宝成长记：语音记录宝宝喂养与睡眠，由小漪 Agent 帮你整理、分析和提醒。">
+  <meta name="description" content="宝宝成长记：记录宝宝喂养与睡眠，由小漪 Agent 帮你整理、分析和提醒。">
   <title>宝宝成长记</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -25,7 +25,6 @@
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10m6 10V4m6 16v-7m4 7H2"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/></symbol>
-    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="12" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8-3-8Z"/><path d="M7 12h14"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
@@ -102,7 +101,7 @@
       <section id="gate-loading"><h1>正在打开成长记…</h1><p id="loading-info">正在检查登录状态</p><button class="button primary hidden" id="retry">重新连接</button></section>
       <section id="auth" class="hidden">
         <h1>把每一天，轻轻记下</h1>
-        <p>喂了多少，睡了多久，和小漪说一声就好。</p>
+        <p>喂了多少，睡了多久，发给小漪就好。</p>
         <form id="auth-form" class="entry">
           <div class="mode-switch"><button type="button" id="login-mode" aria-pressed="true">登录</button><button type="button" id="register-mode" aria-pressed="false">注册</button></div>
           <label>账号<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="40" placeholder="输入用户名" required></label>
@@ -179,9 +178,6 @@
       <button id="edit-baby" class="button secondary">编辑当前资料</button>
       <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
       <button class="install-help" type="button" data-install>添加到主屏幕</button>
-      <label id="speech-setting" class="hidden">语音输入
-        <select id="speech-mode"><option value="auto">自动（本机优先）</option><option value="device">本机中文识别</option><option value="system">浏览器识别</option></select>
-      </label>
       <div class="sheet-actions"><button id="import-old" class="text-button">导入旧记录</button><button class="text-button" id="signout">退出登录</button></div>
       <p class="error" role="alert"></p>
     </div>
@@ -277,7 +273,7 @@
       </header>
 
       <header class="workspace-topbar">
-        <div><h1 id="view-title">小漪助手</h1><p id="view-subtitle">说一声，就记好了</p></div>
+        <div><h1 id="view-title">小漪助手</h1><p id="view-subtitle">一句话，记下宝宝的日常</p></div>
         <div class="topbar-actions"><span class="today-label" id="today-label"></span><button class="button primary compact" data-action="add-record"><svg><use href="#i-plus"></use></svg>记一笔</button></div>
       </header>
 
@@ -292,12 +288,6 @@
             <div class="messages" id="messages" aria-live="polite"></div>
 
             <div class="chat-bottom">
-              <div id="speech-preparation" class="hidden">
-                <span id="speech-progress" role="status"></span>
-                <button type="button" id="speech-retry" hidden>重试</button>
-                <button type="button" id="speech-browser" hidden>用浏览器识别</button>
-              </div>
-              <div id="voice-panel" class="hidden"><span id="voice-status" role="status"></span></div>
               <div class="quick-prompts" id="quick-prompts">
                 <button data-prompt="母乳喂养，从 10 点 50 到 11 点 20">🍼 母乳喂养，10:50–11:20</button>
                 <button data-prompt="12 点瓶喂 120 毫升">12 点瓶喂 120 毫升</button>
@@ -307,7 +297,6 @@
               <form class="composer" id="chat-form">
                 <button type="button" class="composer-button" id="attach-image" aria-label="上传图片或打开宝宝资料库" title="上传图片或打开宝宝资料库"><svg><use href="#i-album"/></svg></button>
                 <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="记录或提问…" aria-label="输入记录或问题" maxlength="2000"></textarea>
-                <button type="button" class="composer-button mic" id="voice-button" aria-pressed="false" aria-describedby="voice-status"><svg aria-hidden="true"><use href="#i-mic"></use></svg><span>按住说话</span></button>
                 <button type="submit" class="composer-button send" aria-label="发送" title="发送"><svg><use href="#i-send"></use></svg></button>
               </form>
             </div>
@@ -432,7 +421,6 @@
   </dialog>
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
-  <script src="speech/input.js"></script>
   <script src="who-growth.js"></script>
   <script src="growth-chart.js"></script>
   <script src="library.js"></script>

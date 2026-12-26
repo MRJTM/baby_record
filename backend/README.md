@@ -4,20 +4,7 @@
 
 执行 `npm test` 可验证模型空回复重试、账号、宝宝、记录与聊天隔离。模型测试使用模拟响应，数据库测试创建的临时数据会在同一事务中回滚。
 
-启动本地服务后，可用安装了 Playwright、WebKit 和 Chrome 的 Python 环境执行 `python3 tests/voice_ui.py`。它模拟语音事件和历史会话，验证触屏操作、权限错误及中断恢复。实际收音和系统权限弹窗仍需真机验证。
-
-运行 `python3 tests/voice_startup.py` 验证登录前准备语音包、重新访问时复用模型、下载期间实时听写、失败重试和手动切换。
-
-测试本机中文识别时，先运行 `npm ci --ignore-scripts` 安装锁定的识别运行库，再启动本机服务。在 macOS 上可用以下合成音频验证连续输入、发送后再录、授权迟到和切后台。测试给麦克风输入注入 WAV，执行真实 AudioWorklet 和解码器，使用模拟账号与发送接口。
-
-```sh
-samples="$(mktemp -d)"
-for text in 宝宝今天睡了多久 刚才瓶喂九十五毫升 宝宝换了一次尿布; do
-  say -v Tingting -o "$samples/$text.aiff" "$text"
-  ffmpeg -loglevel error -i "$samples/$text.aiff" -af 'adelay=350:all=1,apad=pad_dur=0.2' -ar 16000 -ac 1 "$samples/$text.wav"
-done
-python3 tests/device_voice.py "$samples"
-```
+启动本地服务后，可用装有 Playwright、WebKit 和 Chrome 的 Python 环境执行 `python3 tests/chat_ui.py`。通过模拟会话和消息接口验证手机输入、中文选词、发送、资料库、记录定位及布局，检查网页没有调用麦克风或请求识别模型。
 
 ## 配置
 

@@ -16,8 +16,6 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSMicrophoneUsageDescription: 点击语音输入时使用麦克风记录宝宝的日常。
-        NSSpeechRecognitionUsageDescription: 把口述内容转换为文字，由你确认后发送。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wujianshi.babyrecord

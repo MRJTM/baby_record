@@ -58,7 +58,6 @@ const library = (() => {
   }
   function open() {
     if (state.sending || state.saving) return toast('请稍候');
-    cancelVoice();
     $('#account').close();
     $('#library-owner').textContent=state.profile.name;
     $('#library .error').textContent='';
@@ -230,7 +229,6 @@ const library = (() => {
     document.addEventListener('click',async event=>{
       const id=event.target.closest('[data-image]')?.dataset.image;
       if (!id || state.sending || busy) return;
-      cancelVoice();
       const version=++generation;
       try {
         const image=await request(path(id));

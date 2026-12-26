@@ -29,7 +29,6 @@ const state = {
   formType: 'feeding',
   model: null,
   messages: [],
-  voice: null,
 };
 
 function formatTime(value) {
@@ -352,7 +351,6 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
   }
 }
 function activateBaby(baby) {
-  cancelVoice();
   library.reset(baby.images || []);
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
     selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
@@ -453,7 +451,6 @@ function bindAccount() {
   $$('[data-close]').forEach(el => el.onclick=() => el.closest('dialog').close());
   $$('[data-account]').forEach(el => el.onclick=() => {
     if (state.sending || state.saving) return toast('正在保存，请稍候');
-    cancelVoice();
     $('#account .error').textContent = '';
     $('#account').showModal();
   });
@@ -463,7 +460,7 @@ function bindAccount() {
     $('#account').close();
     if (id !== state.babyId) await loadData(id);
   };
-  $('#show-history').onclick = () => { cancelVoice(); $('#history').showModal(); };
+  $('#show-history').onclick = () => $('#history').showModal();
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-thread]');
     if (!button || state.sending) return;
@@ -519,7 +516,7 @@ async function removeRecord(id) {
 
 /* ================= 视图切换 ================= */
 const VIEW_COPY = {
-  agent: ['小漪助手', '说一声，就记好了'],
+  agent: ['小漪助手', '一句话，记下宝宝的日常'],
   records: ['日常记录', '每一个吃睡瞬间，都能补记和修改'],
   analytics: ['数据分析', '从连续记录里看见宝宝的节奏'],
 };
@@ -528,7 +525,7 @@ function switchView(view) {
   if (!Object.hasOwn(VIEW_COPY,view)) view = 'agent';
   state.view = view;
   document.body.classList.toggle('chat-open', view === 'agent');
-  if (view !== 'agent') { cancelVoice(); $('#chat-input').blur(); }
+  if (view !== 'agent') $('#chat-input').blur();
   $$('.view').forEach((element) => element.classList.toggle('active', element.id === `view-${view}`));
   $$('[data-view]').forEach((button) => button.classList.toggle('active', button.dataset.view === view));
   $('#view-title').textContent = VIEW_COPY[view][0];
@@ -544,7 +541,7 @@ function resetChat() {
   const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
   state.messages = [{
     role: 'assistant',
-    content: `${greeting}，我是**小漪** 👋\n按住说话，告诉我「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
+    content: `${greeting}，我是**小漪** 👋\n输入「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
     time: new Date(),
   }];
   renderMessages();
@@ -669,7 +666,7 @@ function renderMessages() {
     <div class="welcome-block">
       <span class="eyebrow">${icon('spark')}懂记录，也懂你的手忙脚乱</span>
       <h2>今天，宝宝怎么样？</h2>
-      <p>喂奶时不用腾出手打字。说一句，我帮你整理成记录；坚持几天后，我们也能一起看见宝宝自己的节奏。</p>
+      <p>发来一句话，我帮你整理成记录。坚持几天后，我们就能一起看见宝宝自己的节奏。</p>
     </div>`;
   for (const message of state.messages) {
     const wrapper = document.createElement('div');
@@ -717,7 +714,6 @@ function renderThreads() {
 }
 function selectThread(id) {
   if (state.sending) return toast('小漪正在回复，请稍候');
-  cancelVoice();
   state.thread = id || crypto.randomUUID();
   library.attach(null);
   state.retryTurn = null;
@@ -736,12 +732,9 @@ function selectThread(id) {
 
 async function sendMessage(raw) {
   const text = raw.trim();
-  // Never submit a partial transcript, including via Return or requestSubmit().
-  if (state.voice) return;
   if (!text || state.sending || !state.babyId) return;
   if (!navigator.onLine) return toast('当前离线，联网后再发送');
   $('#chat-input').blur();
-  showVoice();
   state.sending = true;
   updateSendButton();
   const imageId = state.imageId;
@@ -791,16 +784,16 @@ function renderHomeRail() {
     const elapsed = Math.max(0, Math.round((Date.now() - parseDate(lastFeed.startAt)) / 60000));
     $('#now-card').innerHTML = `<span class="now-label">${icon('sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>${durationText(elapsed, true)}<small>距上次吃奶</small></h2><p>上次 ${formatTime(lastFeed.startAt)} · ${escapeHtml(recordDisplay(lastFeed).title)}</p><div class="now-bottom"><span>下一次吃了什么</span><strong>直接告诉小漪</strong></div>`;
   } else {
-    $('#now-card').innerHTML = `<span class="now-label">${icon('sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>开始记录<small>从今天第一口奶开始</small></h2><p>还没有今天的事件</p><div class="now-bottom"><span>说一句就好</span><strong>小漪帮你整理</strong></div>`;
+    $('#now-card').innerHTML = `<span class="now-label">${icon('sprout')}此刻的${escapeHtml(state.profile.name)}</span><h2>开始记录<small>从今天第一口奶开始</small></h2><p>还没有今天的事件</p><div class="now-bottom"><span>发一句就好</span><strong>小漪帮你整理</strong></div>`;
   }
 
   if (ongoing?.type === 'sleep') {
     const minutes = minutesOf(ongoing);
-    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>${minutes >= 90 ? '这次小睡有点长' : '小睡正在进行'}</strong><p>${minutes >= 90 ? `已经睡了 ${durationText(minutes)}。可以结合平时的作息和儿保建议，留意下一次喂养安排。` : `已经睡了 ${durationText(minutes)}。醒来后直接说「宝宝醒了」，就能补上结束时间。`}</p>`;
+    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>${minutes >= 90 ? '这次小睡有点长' : '小睡正在进行'}</strong><p>${minutes >= 90 ? `已经睡了 ${durationText(minutes)}。可以结合平时的作息和儿保建议，留意下一次喂养安排。` : `已经睡了 ${durationText(minutes)}。宝宝醒后，发一句「宝宝醒了」，就能补上结束时间。`}</p>`;
   } else if (lastFeed) {
     $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>上次喂养已记下</strong><p>${formatTime(lastFeed.startAt)} ${escapeHtml(recordDisplay(lastFeed).title)}。下次留意宝宝自己的饥饿信号，不需要只按钟点喂。</p>`;
   } else {
-    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>从第一条记录开始</strong><p>试着说「刚才瓶喂 120 毫升」，小漪会自动整理时间和奶量。</p>`;
+    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>从第一条记录开始</strong><p>试着输入「刚才瓶喂 120 毫升」，小漪会自动整理时间和奶量。</p>`;
   }
 
   const recent = [...todayRecords()].sort((a, b) => b.startAt.localeCompare(a.startAt)).slice(0, 4).reverse();
@@ -1086,7 +1079,7 @@ function renderAll() {
   renderAnalytics();
 }
 
-/* ================= 语音、提示与事件绑定 ================= */
+/* ================= 提示与事件绑定 ================= */
 function toast(message) {
   const element = document.createElement('div');
   element.className = 'toast';
@@ -1108,307 +1101,7 @@ function setChatInput(text) {
 }
 
 function updateSendButton() {
-  $('.composer-button.send').disabled = Boolean(state.sending || state.voice);
-}
-
-function showVoice(message = '') {
-  updateSendButton();
-  const button = $('#voice-button');
-  const phase = state.voice?.phase;
-  const pressed = phase === 'starting' || phase === 'listening';
-  button.dataset.phase = phase || 'idle';
-  button.classList.toggle('listening',phase === 'listening');
-  button.setAttribute('aria-pressed',String(pressed));
-  if (!button.disabled) $('span',button).textContent = pressed ? '松开结束' : '按住说话';
-  $('#voice-status').textContent = message;
-  $('#voice-panel [data-local-retry]')?.remove();
-  $('#voice-panel').classList.toggle('hidden',!message);
-}
-
-function abortRecognition(recognition) {
-  try { recognition.abort(); }
-  catch { try { recognition.stop(); } catch {} }
-}
-
-function detachPress(voice) {
-  const button = $('#voice-button');
-  const id = voice.pointerId;
-  voice.pointerId = undefined;
-  if (id != null && button.hasPointerCapture(id)) button.releasePointerCapture(id);
-}
-
-function cancelVoice(message = '', retainedAudio = null) {
-  const voice = state.voice;
-  state.voice = null; // Invalidate callbacks before abort(), which can fire end synchronously.
-  if (voice) {
-    clearTimeout(voice.hint);
-    clearTimeout(voice.timer);
-    if (!voice.ended && !voice.interrupted && voice.recognition !== retainedAudio) abortRecognition(voice.recognition);
-    detachPress(voice);
-  }
-  showVoice(message);
-}
-
-// Only this press may finish its transcript. A new press, edit or interruption
-// invalidates it immediately, even if a browser callback is already queued.
-function waitForTranscript(voice) {
-  clearTimeout(voice.hint);
-  clearTimeout(voice.timer);
-  voice.phase = 'finishing';
-  detachPress(voice);
-  const preparing = voice.recognition.preparing;
-  showVoice(preparing ? '已停录 · ' + preparing : '正在转成文字…');
-  // Bound a cold start even if progress events keep arriving.
-  const timeout = preparing && voice.audioEnded ? 12000 :
-    voice.interrupted ? 650 : voice.ended ? 250 :
-    voice.audioEnded ? (voice.recognition.recording ? 12000 : 4000) : 1500;
-  voice.timer = setTimeout(() => {
-    if (state.voice !== voice) return;
-    if (voice.heard) return cancelVoice('已保留识别到的文字，请核对后发送');
-    if (voice.interrupted) return browserVoiceInterrupted();
-    if (voice.recognition.preparing) return cancelVoice('本机识别还未就绪，请稍后重试');
-    cancelVoice('没有识别到文字，请重新按住说话');
-  },timeout);
-}
-
-function browserVoiceInterrupted() {
-  const select = $('#speech-mode');
-  if ($('#speech-setting').classList.contains('hidden')) return cancelVoice('浏览器没有返回文字，请重新按住说话');
-  if (select.value === 'auto' && $('#voice-button').dataset.localReady === 'true') {
-    return cancelVoice('浏览器没有返回文字，再按住将使用本机识别');
-  }
-  cancelVoice('浏览器没有返回文字');
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'ask-again';
-  button.dataset.localRetry = '';
-  button.textContent = '改用本机识别';
-  button.onclick = () => {
-    showVoice();
-    select.value = 'device';
-    select.dispatchEvent(new Event('change'));
-    if (!$('#voice-button').disabled) showVoice('已切换到本机识别，请重新按住说话');
-  };
-  $('#voice-panel').appendChild(button);
-}
-
-function releaseVoice() {
-  const voice = state.voice;
-  if (!voice || voice.phase === 'finishing') return;
-  if (voice.phase === 'starting' && !voice.started) return cancelVoice('还没收到声音，请重新按住说话');
-  waitForTranscript(voice);
-  // stop() stops listening but can still deliver the first (or final) result.
-  // Set the phase first because some implementations fire events synchronously.
-  try { voice.recognition.stop(); }
-  catch { if (state.voice === voice) cancelVoice(voice.heard ? '' : '语音已中断，请重新按住说话'); }
-}
-
-// Keep one composition range for this press. Interim results replace only
-// that range, never the words the user typed on either side of the caret.
-function speechRange(input) {
-  const start = input.selectionStart;
-  const end = input.selectionEnd;
-  const before = input.value.slice(0,start);
-  const after = input.value.slice(end);
-  const join = start === end && !after && before && !/[，。！？、,.!?\s]$/.test(before);
-  return {start, end, separator:join ? '，' : '', capacity:input.maxLength - before.length - after.length};
-}
-
-function composeSpeech(input, range, words) {
-  const text = range.separator + words;
-  const replacement = text.slice(0,range.capacity);
-  input.setRangeText(replacement,range.start,range.end,'end');
-  range.end = range.start + replacement.length;
-  resizeChatInput(input);
-  if (range.end === input.value.length) input.scrollTop = input.scrollHeight;
-  return replacement.length === text.length;
-}
-
-function startVoice(pointerId, bounds, touch = false) {
-  const previousId = state.voice?.recognition.pendingId;
-  const retainedAudio = state.voice?.recognition.pendingAudio;
-  const previousRange = state.voice?.range;
-  if (state.voice?.phase === 'finishing') cancelVoice('',retainedAudio);
-  if (state.voice || state.view !== 'agent' || document.hidden || $('#voice-button').disabled) return;
-  const Recognition = window.voiceEngine ? window.voiceEngine(true) : window.SpeechRecognition || window.webkitSpeechRecognition;
-  const input = $('#chat-input');
-  const initial = input.value;
-  const range = speechRange(input);
-  input.blur();
-  if (!Recognition) return showVoice('此浏览器暂不支持网页语音识别');
-  if (range.capacity <= range.separator.length) return toast('输入已满，请先发送或删减文字');
-  try {
-    const recognition = new Recognition();
-    const voice = {recognition, pointerId, bounds, touch, range, phase:'starting', heard:false};
-    state.voice = voice;
-    if (previousId) {
-      recognition.previousId = previousId;
-      recognition.previousAudio = retainedAudio;
-      recognition.completePrevious = text => {
-        if (state.voice !== voice || voice.heard || input.value !== initial) return;
-        if (!composeSpeech(input,previousRange,text)) return cancelVoice('已达到字数上限，请检查文字后发送');
-        voice.range = speechRange(input);
-      };
-    }
-    showVoice();
-    voice.hint = setTimeout(() => {
-      if (state.voice === voice && voice.phase === 'starting') {
-        showVoice('正在等待麦克风，如有权限提示请点「允许」');
-      }
-    },500);
-    recognition.lang = 'zh-CN';
-    recognition.interimResults = true;
-    recognition.continuous = true;
-    const listeningHint = () => {
-      if (recognition.preparing) return '正在听 · ' + recognition.preparing;
-      if (recognition.recording) return '可以说话了，松手后转成文字';
-      return recognition.preparing === undefined ? '浏览器正在听，松开结束' : '本机正在听，松开结束';
-    };
-    recognition.onprogress = () => {
-      if (state.voice !== voice) return;
-      if (voice.phase === 'listening') showVoice(listeningHint());
-      if (voice.phase === 'finishing') showVoice('已停录 · ' + recognition.preparing);
-    };
-    recognition.onmodechange = () => {
-      if (state.voice !== voice) return;
-      if (voice.phase === 'listening') showVoice(listeningHint());
-      if (voice.phase === 'finishing') waitForTranscript(voice);
-    };
-    const ready = () => {
-      // Permission can be granted after the press has ended. Stop that old session too.
-      if (state.voice !== voice) return abortRecognition(recognition);
-      if (voice.phase !== 'starting') return;
-      clearTimeout(voice.hint);
-      clearTimeout(voice.timer);
-      voice.phase = 'listening';
-      showVoice(listeningHint());
-      voice.timer = setTimeout(() => {
-        if (state.voice === voice) cancelVoice('本次语音已结束，已识别的文字会保留');
-      },45000);
-    };
-    recognition.onstart = () => {
-      if (state.voice !== voice) return abortRecognition(recognition);
-      voice.started = true;
-      // The recognition service can start before audio capture. Prefer the
-      // audio event, with a fallback for engines that only report start.
-      if (voice.phase === 'starting') {
-        clearTimeout(voice.timer);
-        voice.timer = setTimeout(ready,400);
-      }
-    };
-    recognition.onaudiostart = () => {
-      if (state.voice === voice && voice.phase === 'finishing') return cancelVoice('话筒刚刚启动，请重新按住说话');
-      ready();
-    };
-    recognition.onsoundstart = recognition.onspeechstart = ready;
-    recognition.onaudioend = () => {
-      if (state.voice !== voice || voice.audioEnded || voice.ended) return;
-      voice.audioEnded = true;
-      waitForTranscript(voice);
-    };
-    recognition.onresult = event => {
-      if (state.voice !== voice) return;
-      ready();
-      const results = Array.from(event.results);
-      const transcript = results.map(r => r[0]?.transcript || '').join('').trim();
-      if (!transcript) return;
-      voice.heard = true;
-      voice.final = results.every(r => r.isFinal);
-      if (!composeSpeech(input,voice.range,transcript)) return cancelVoice('已达到字数上限，请检查文字后发送');
-      if ((voice.ended || voice.interrupted) && voice.final) cancelVoice();
-    };
-    recognition.onerror = event => {
-      if (state.voice !== voice) return;
-      // On release WebKit may dispatch 'aborted' before its queued result.
-      // Capture has already stopped. Do not abort the recognizer a second
-      // time or reopen it. Only this draft can consume a late result.
-      if (voice.phase === 'finishing' && (event.error === 'aborted' || !event.error)) {
-        if (voice.interrupted) return;
-        voice.interrupted = true;
-        if (voice.final) return cancelVoice();
-        return waitForTranscript(voice);
-      }
-      if (voice.heard && voice.phase === 'finishing') return cancelVoice();
-      if (event.error === 'aborted' && !voice.heard) return browserVoiceInterrupted();
-      const errors = {
-        'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
-        'model':'本机语音中断，请重新按住说话',
-        'service-not-allowed':'浏览器未启用语音识别',
-        'audio-capture':'无法打开话筒，请检查是否被占用',
-        'decode':'这次没能读取录音，请重新按住说话',
-        'network':'语音识别网络异常，请稍后重试',
-        'no-speech':'没听到声音，请重新按住说话',
-        'language-not-supported':'此设备暂不支持中文语音识别',
-      };
-      cancelVoice(errors[event.error] || '语音输入中断，请重新按住说话');
-    };
-    recognition.onend = () => {
-      if (state.voice !== voice || voice.ended) return;
-      voice.ended = true;
-      if (voice.final) cancelVoice();
-      else if (!voice.interrupted) waitForTranscript(voice);
-    };
-    voice.timer = setTimeout(() => {
-      if (state.voice === voice) cancelVoice('未能打开麦克风，请检查权限后重新按住');
-    },5000);
-    recognition.start();
-  } catch {
-    cancelVoice('语音启动失败，请重新按住说话');
-  }
-}
-
-function bindHoldToTalk() {
-  const button = $('#voice-button');
-  button.addEventListener('contextmenu', event => event.preventDefault());
-  button.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !event.isPrimary || (state.voice && state.voice.phase !== 'finishing')) return;
-    event.preventDefault();
-    const bounds = button.getBoundingClientRect();
-    try { button.setPointerCapture(event.pointerId); } catch { /* Window events still handle release. */ }
-    startVoice(event.pointerId,bounds,event.pointerType === 'touch');
-  });
-  const endPointer = event => {
-    const voice = state.voice;
-    if (!voice || voice.pointerId !== event.pointerId) return;
-    if (event.type === 'pointerup') releaseVoice();
-    else cancelVoice();
-  };
-  window.addEventListener('pointerup',endPointer,true);
-  window.addEventListener('pointercancel',endPointer,true);
-  button.addEventListener('lostpointercapture',endPointer);
-  // Some iOS gestures finish without a pointerup. Only handle the last
-  // finger, and never let an unrelated touch finish a keyboard press.
-  const endTouch = event => {
-    if (event.touches.length || !state.voice?.touch || state.voice.phase === 'finishing') return;
-    if (event.type === 'touchend') releaseVoice();
-    else cancelVoice();
-  };
-  window.addEventListener('touchend',endTouch,true);
-  window.addEventListener('touchcancel',endTouch,true);
-  window.addEventListener('pointermove',event => {
-    const voice = state.voice;
-    if (!voice || voice.pointerId !== event.pointerId) return;
-    // Use the original bounds: closing an onscreen keyboard can move the composer.
-    const {left,right,top,bottom} = voice.bounds;
-    const slop = event.pointerType === 'touch' ? 36 : 0;
-    if ((event.pointerType === 'mouse' && !event.buttons) || event.clientX < left - slop || event.clientX > right + slop ||
-        event.clientY < top - slop || event.clientY > bottom + slop) cancelVoice(voice.heard ? '' : '已滑出按钮，语音已取消');
-  },true);
-  button.addEventListener('keydown',event => {
-    if (event.key !== ' ' && event.key !== 'Enter') return;
-    event.preventDefault();
-    if (!event.repeat) startVoice(null);
-  });
-  window.addEventListener('keyup',event => {
-    if (state.voice?.pointerId === null && (event.key === ' ' || event.key === 'Enter')) releaseVoice();
-  },true);
-  button.addEventListener('blur',() => { if (state.voice?.pointerId === null) cancelVoice(); });
-  $('#chat-input').addEventListener('focus',() => { if (state.voice && state.voice.phase !== 'finishing') cancelVoice(); });
-  const interrupt = () => { if (state.voice) cancelVoice(); };
-  document.addEventListener('visibilitychange',() => { if (document.hidden) interrupt(); });
-  document.addEventListener('freeze',interrupt);
-  window.addEventListener('blur',interrupt);
-  window.addEventListener('pagehide',interrupt);
+  $('.composer-button.send').disabled = state.sending;
 }
 
 function bindEvents() {
@@ -1459,14 +1152,13 @@ function bindEvents() {
     if (!id || state.sending) return;
     const turn = state.turns.find(t => t.id === id && t.threadId === state.thread);
     if (!turn) return;
-    if (state.voice || $('#chat-input').value.trim()) return toast('请先处理当前输入的内容');
+    if ($('#chat-input').value.trim()) return toast('请先处理当前输入的内容');
     setChatInput(turn.question);
     $('#chat-input').focus();
   });
   $('#new-chat-side').onclick = () => { switchView('agent'); selectThread(); };
   $('#chat-form').addEventListener('submit', (event) => { event.preventDefault(); sendMessage($('#chat-input').value); });
   $('#chat-input').addEventListener('input', (event) => {
-    if (state.voice || !$('#voice-panel').classList.contains('hidden')) cancelVoice();
     resizeChatInput(event.target);
   });
   $('#chat-input').addEventListener('keydown', (event) => {
@@ -1476,7 +1168,6 @@ function bindEvents() {
     }
   });
   $$('#quick-prompts button').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
-  bindHoldToTalk();
   $('#previous-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), -1)); renderRecords(); });
   $('#next-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), 1)); renderRecords(); });
   $('#back-today').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });
@@ -1514,6 +1205,9 @@ function bindEvents() {
 }
 
 function mobileApp() {
+  // Retire only the old dictation preference and public model cache.
+  try { localStorage.removeItem('baby_record_voice_mode'); } catch {}
+  try { indexedDB.deleteDatabase('baby-speech'); } catch {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('installed');
   const online = () => {

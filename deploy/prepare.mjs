@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { webFiles } from './web-files.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = await mkdtemp(join(tmpdir(),'baby-web-'));
-for (const folder of ['front/web/speech','backend','deploy','api']) await mkdir(join(out,folder), {recursive:true});
+for (const folder of ['front/web','backend','deploy','api']) await mkdir(join(out,folder), {recursive:true});
 for (const name of webFiles) {
   await copyFile(join(root,'front/web',name),join(out,'front/web',name));
 }

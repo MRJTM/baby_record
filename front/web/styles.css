@@ -157,9 +157,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .composer textarea::placeholder { color: #B09CA3; }
 .composer-button { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 11px; }
 .composer-button svg { width: 17px; height: 17px; }
-.composer-button.mic { color: var(--pink-deep); background: var(--pink-faint); }
-.composer-button.mic.listening { color: #fff; background: var(--pink); animation: listen-pulse 1.3s infinite; }
-@keyframes listen-pulse { 50% { box-shadow: 0 0 0 6px rgba(242,85,124,.14); } }
 .composer-button.send { color: #fff; background: var(--pink); }
 .composer-button.send:disabled { opacity: .45; cursor: default; }
 
@@ -508,7 +505,7 @@ button:disabled { opacity:.55; cursor:wait; }
   .chat-header { flex:none; }
   .welcome-block { display:none; }
   .messages { overscroll-behavior:contain; padding:16px 14px 4px; }
-  .composer-button { width:42px; height:42px; border-radius:14px; }
+  .composer-button { width:44px; height:44px; border-radius:14px; }
   .composer-button svg { width:20px; height:20px; }
   .composer { padding:5px; gap:5px; }
   .composer textarea { padding:8px 5px 8px 8px; }
@@ -578,21 +575,8 @@ button:disabled { opacity:.55; cursor:wait; }
  .avatar-sources svg { width:15px; height:15px; }
 }
 
-/* 语音输入与对话恢复 */
+/* 对话恢复 */
 .ask-again { display:block; color:var(--pink-deep); font-weight:600; font-size:14px; min-height:44px; }
-#voice-button { flex:none; display:flex; gap:4px; justify-content:center; align-items:center; width:102px; height:48px; font-size:14px; font-weight:600; touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
-#voice-button > * { pointer-events:none; }
-#voice-button[data-phase=starting] { background:var(--pink-soft); }
-@media (max-width:375px) {
-  #voice-button { width:82px; gap:2px; font-size:13px; }
-  #voice-button svg { width:16px; height:16px; }
-}
-#voice-panel { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:44px; padding:0 6px; color:#94324c; font-size:13px; line-height:1.5; }
-#voice-button:disabled { opacity:.65; }
-#speech-preparation { display:flex; align-items:center; min-height:44px; padding:0 6px; color:var(--muted); gap:8px; font-size:13px; }
-#speech-progress { flex:1; }
-#speech-preparation button { flex:none; color:var(--pink-deep); font-weight:600; min-height:44px; }
-#speech-preparation:not(.hidden) ~ .quick-prompts, #voice-panel:not(.hidden) + .quick-prompts { display:none; }
 
 /* 小漪的回复 */
 .message-body { min-width:0; overflow-wrap:anywhere; }
@@ -615,9 +599,6 @@ button:disabled { opacity:.55; cursor:wait; }
 .reply-table th { background:#ffebf0; color:#853047; font-weight:650; }
 .reply-table td { border-top:1px solid #f4e7eb; }
 .reply-table tbody tr:nth-child(even) { background:#fffafb; }
-
-#speech-setting { display:flex; justify-content:space-between; align-items:center; margin-top:18px; font-size:14px; }
-#speech-mode { min-height:44px; padding:0 9px; font-size:16px; background:var(--pink-faint); color:var(--ink); border:1px solid var(--line); border-radius:12px; }
 
 /* 生长记录与按日龄对照的曲线 */
 .record-row.growth .record-type-icon { background:var(--green-soft); }
@@ -729,8 +710,6 @@ button:disabled { opacity:.55; cursor:wait; }
 #image-status:not(:empty) { color:var(--pink-deep); }
 @media (max-width:360px) {
  .birth-fields { grid-template-columns:minmax(0,1fr); }
- #attach-image { width:33px; }
  #image-detail .sheet { padding-inline:15px; }
  #image-detail .button { padding-inline:10px; }
- .composer { gap:2px; }
 }
