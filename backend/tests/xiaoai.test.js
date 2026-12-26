@@ -26,6 +26,16 @@ test('音箱只接收有具体奶量的单次瓶喂，拒绝否定、提问、�
   }
 });
 
+test('小爱音箱的喝奶口令支持省略“了”，保留提问、否定和缺单位保护',()=>{
+  for (const text of ['记录宝宝喝奶一百二十毫升','记录宝宝喝奶 120ml','记录宝宝喝了奶120毫升']) {
+    assert.equal(milkAmount(text),120);
+    assert.equal(verifiedCommand(...signed(text),cfg,now).amount,120);
+  }
+  for (const text of ['宝宝喝奶一百二十毫升吗','宝宝没喝奶120ml','记录宝宝喝奶120','记录宝宝喝120毫升','宝宝喝水120毫升']) {
+    assert.equal(milkAmount(text),null);
+  }
+});
+
 test('小爱回调必须匹配签名、时效、指定账号和设备，跨日采用北京时间',()=>{
   const [headers,raw]=signed();
   const read=(h=headers,data=raw,t=now)=>verifiedCommand(h,data,cfg,t);
