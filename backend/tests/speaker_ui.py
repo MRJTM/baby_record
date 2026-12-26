@@ -56,6 +56,26 @@ with sync_playwright() as pw:
         assert page.locator('#mi').evaluate('d=>d.scrollWidth<=d.clientWidth')
         page.click('#mi-stop')
         expect(page.locator('#mi-action')).to_have_text('登录小米账号')
+        page.locator('#mi [data-close]').click()
+        # Simulate a new speaker event while the timeline remains open.
+        polls = []
+        def feed(route):
+            from urllib.parse import parse_qs, urlparse
+            day = parse_qs(urlparse(route.request.url).query)['day'][0]
+            polls.append(day)
+            row = {'id':'turn','threadId':'thread','recordId':'feed',
+                   'question':'小爱音箱 · 瓶喂 135 毫升','reply':'已记录',
+                   'time':day+'T14:42:05','record':{'id':'feed','source':'xiaoai',
+                   'type':'feeding','feedingMethod':'bottle','note':'小爱音箱',
+                   'startAt':day+'T14:42:01','endAt':day+'T14:42:01','amountMl':135}}
+            route.fulfill(json={'rows':[] if len(polls)==1 else [row]})
+        page.route('**/records/speaker?*',feed)
+        page.locator('[data-view=records]:visible').first.click()
+        expect(page.locator('#records-timeline .record-card')).to_have_count(1)
+        expect(page.locator('#records-timeline')).to_contain_text('135 毫升')
+        assert len(polls)>=2
+        page.goto(url.rstrip('/')+'/#speaker')
+        expect(page.locator('#mi')).to_be_visible()
         assert not errors, errors
         page.close()
         print('speaker WebKit', width, 'OK')

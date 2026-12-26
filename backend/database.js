@@ -84,6 +84,15 @@ export async function withSpeakerGrant(grant,account,fn) {
   },grant);
 }
 
+// The worker can only see the relay queue for its own destination. No family
+// identity is installed in this transaction.
+export async function relayTransaction(access,fn) {
+  return transaction(null,'','',async db=>{
+    await db.query("select set_config('baby_record.relay',$1,true)",[access]);
+    return fn(db);
+  },'');
+}
+
 export async function claimImport(db) {
   // Atomic redemption. Rollback preserves the code if any row fails validation.
   const { rows: [archive] } = await db.query('delete from baby_record.imports returning profile,records');

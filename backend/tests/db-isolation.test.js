@@ -55,6 +55,14 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     await rows('rollback to wrong_baby');
     const b = await create();
     await createBaby('B1');
+    const job=randomUUID();
+    await rows("insert into baby_record.speaker_relay(id,destination,request) values($1,repeat('0',64),'test')",[job]);
+    await identify(a.token);
+    assert.deepEqual(await rows('select request from baby_record.speaker_relay where id=$1',[job]),[]);
+    assert.deepEqual(await rows('delete from baby_record.speaker_relay where id=$1 returning id',[job]),[]);
+    await identify(b.token);
+    assert.deepEqual(await rows('update baby_record.speaker_relay set claimed=true where id=$1 returning id',[job]),[]);
+    assert.deepEqual(await rows('delete from baby_record.speaker_relay where id=$1 returning id',[job]),[{id:job}]);
     assert.deepEqual(await readAvatar(first),[]);
     assert.deepEqual(await rows('select id from baby_record.accounts'),[{id:b.account}]);
     assert.deepEqual(await rows('select * from baby_record.records'),[]);

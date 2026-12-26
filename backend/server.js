@@ -301,6 +301,12 @@ async function api(req,res,url) {
   }
   const account = req.headers['x-baby-account'];
   const session = (fn, claim) => withSession(token,account,fn,claim);
+  if (hosted && route==='/api/local-speaker') {
+    if (!token || !validId(account)) fail(401,'请先登录宝宝成长记');
+    const { relayKeys,relayRequest }=await import('./speaker-relay.js');
+    return send(res,200,await relayRequest(relayKeys(process.env.SPEAKER_RELAY_KEY),
+      session,account,digest(token),method,body));
+  }
   if (!hosted && route==='/api/local-speaker') {
     if (!token || !validId(account)) fail(401,'请先登录宝宝成长记');
     return send(res,200,await localSpeaker(session,account,digest(token),method,body));
@@ -350,6 +356,17 @@ async function api(req,res,url) {
     if (!resource && method === 'PUT') return (await db.query(
       'update baby_record.babies set profile=profile || $2::jsonb where id=$1 returning id,profile',[baby,profile(body)])).rows[0];
     if (resource === 'records') {
+      if (method==='GET' && id==='speaker') {
+        const day=url.searchParams.get('day');
+        if (!/^\d{4}-\d\d-\d\d$/.test(day)) fail(400,'日期无效');
+        const {rows}=await db.query(`select r.data as record, t.id,t.thread_id as "threadId",t.created_at as time,
+          t.question,t.answer as reply,t.record_id as "recordId" from baby_record.records r
+          left join baby_record.chat_turns t on t.account_id=r.account_id and t.baby_id=r.baby_id and t.record_id=r.id
+          where r.account_id=baby_record.owner_id() and r.baby_id=$1 and r.data->>'source'='xiaoai'
+          and r.data->>'startAt'>=$2 and r.data->>'startAt'<$3 order by r.data->>'startAt',r.id`,
+          [baby,day+'T00:00',day+'T24:00']);
+        return {rows};
+      }
       if ((!id && method === 'POST') || (id && method === 'PUT')) return save(db,baby,{...body,source:'manual'},id);
       if (id && method === 'DELETE') {
         const removed = await db.query('delete from baby_record.records where baby_id=$1 and id=$2',[baby,id]);

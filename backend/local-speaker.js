@@ -16,7 +16,7 @@ export function parseFeed({query,time},start,now=Date.now()) {
 
 // One in-memory binding per application account. Setup belongs to the exact
 // browser session. Restarting the Mac service discards all Mi credentials.
-export function createBridge(withGrant,normalize,cloud=mi,interval=6000) {
+export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
   const links=new Map();
   function remove(link) {
     clearTimeout(link.expiry);

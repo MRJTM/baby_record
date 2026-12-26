@@ -410,7 +410,6 @@ function bindForm(id, callback) {
 const accountsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('baby-record-account') : null;
 if (accountsChannel) accountsChannel.onmessage = () => location.reload();
 function bindMiSpeaker() {
-  if (!['localhost','127.0.0.1'].includes(location.hostname)) return;
   const open=$('#open-speaker'),dialog=$('#mi'),qr=$('#mi-qr'),devices=$('#mi-devices');
   const action=$('#mi-action'),stop=$('#mi-stop'),error=$('#mi .error'),info=$('#mi-status');
   const path='/local-speaker';
@@ -431,6 +430,7 @@ function bindMiSpeaker() {
       failed:'重新扫码',retryList:'重新获取音箱'})[data.state]||'登录小米账号';
     if (previous?.id!==data.id) qr.removeAttribute('src');
     qr.classList.toggle('hidden',!scan || (!data.image && !qr.hasAttribute('src')));
+    $('#mi-phone').classList.toggle('hidden',!scan || !matchMedia('(max-width:700px)').matches);
     if (data.image && scan && qr.getAttribute('src')!==data.image) qr.src=data.image;
     if (!scan) qr.removeAttribute('src');
     devices.replaceChildren();
@@ -474,7 +474,7 @@ function bindMiSpeaker() {
       tick();
     }
     if (scan || active || ['starting','authorizing','listing'].includes(data.state))
-      timer=setTimeout(()=>refresh(),active?6000:1500);
+      timer=setTimeout(()=>refresh(),active?6000:1200);
   }
   async function refresh(operation) {
     clearTimeout(timer);
@@ -487,6 +487,7 @@ function bindMiSpeaker() {
     } catch(e) {
       if (seq!==version || !dialog.open) return;
       error.textContent=e.message;
+      info.textContent='未能确认最新状态，正在重试…';
       timer=setTimeout(()=>refresh(),4500);
     } finally {
       if (seq===version) action.disabled=stop.disabled=false;
@@ -496,10 +497,14 @@ function bindMiSpeaker() {
     $('#account').close();
     $('#mi-owner').textContent=state.user.username;
     render({state:'idle'});
+    info.textContent='正在连接家庭 Mac…';
     dialog.showModal();
     dialog.scrollTop=0;
     refresh();
   };
+  document.addEventListener('visibilitychange',()=>{
+    if (dialog.open && !document.hidden && !action.disabled && ['scan','starting','listing','authorizing'].includes(current?.state)) refresh();
+  });
   dialog.addEventListener('close',()=>{
     version++;
     clearInterval(countdown);
@@ -669,7 +674,54 @@ const VIEW_COPY = {
   analytics: ['数据分析', '从连续记录里看见宝宝的节奏'],
 };
 
+// On opening Records and on foreground, fetch just this baby's XiaoAI entries.
+// Do not refresh the page or overwrite edits, chat drafts or another baby's data.
+let feedTimer,feedVersion=0;
+function startSpeakerUpdates() {
+  clearTimeout(feedTimer);
+  const version=++feedVersion;
+  if (document.hidden || state.view!=='records' || !state.babyId) return;
+  const baby=state.babyId,account=state.user.id;
+  const valid=()=>version===feedVersion && baby===state.babyId && account===state.user?.id && state.view==='records';
+  const ready=()=>!state.saving && !state.sending && !$('dialog[open]') && document.documentElement.classList.contains('in-app');
+  const fastUntil=Date.now()+60000;
+  async function update() {
+    if (!valid()) return;
+    const day=state.selectedDate;
+    const existing=state.records;
+    try {
+      if (!ready()) return;
+      const {rows}=await request(babyPath()+'/records/speaker?day='+encodeURIComponent(day));
+      if (!valid() || !ready() || existing!==state.records || day!==state.selectedDate || !Array.isArray(rows)) return;
+      const speaker=r=>r.source==='xiaoai' && r.startAt.slice(0,10)===day;
+      const before=existing.filter(speaker);
+      const latest=rows.map(row=>row.record);
+      if (before.length===latest.length && latest.every(r=>before.some(old=>old.id===r.id && old.updatedAt===r.updatedAt))) return;
+      state.records=existing.filter(r=>!speaker(r)).concat(latest).sort((a,b)=>a.startAt.localeCompare(b.startAt));
+      for (const turn of state.turns) {
+        if (before.some(old=>old.id===turn.recordId) && !latest.some(r=>r.id===turn.recordId)) {
+          turn.recordId=null;
+          turn.recordIds=[];
+        }
+      }
+      for (const {record,...turn} of rows) if (turn.id && !state.turns.some(t=>t.id===turn.id)) state.turns.push(turn);
+      renderRecords();
+      renderHomeRail();
+      renderThreads();
+      if (latest.some(r=>!before.some(old=>old.id===r.id))) toast('小爱音箱记录已同步');
+    } catch { /* A temporary network error must not clear the timeline. */ }
+    finally { if (valid()) feedTimer=setTimeout(update,Date.now()<fastUntil?1800:6000); }
+  }
+  update();
+}
+document.addEventListener('visibilitychange',startSpeakerUpdates);
+
 function switchView(view) {
+  if (view==='speaker' && state.babyId) {
+    switchView('records');
+    if (!$('#mi').open) $('#open-speaker').click();
+    return;
+  }
   if (!VIEW_COPY[view]) return;
   state.view = view;
   document.body.classList.toggle('chat-open', view === 'agent');
@@ -681,6 +733,7 @@ function switchView(view) {
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
   if (view === 'analytics') renderAnalytics();
   if (view === 'records') renderRecords();
+  startSpeakerUpdates();
 }
 
 /* ================= Agent 对话 ================= */
