@@ -125,11 +125,23 @@
 
     get capturing() { return active === this && !this.stopped; }
 
+    async requestStream() {
+      const open = () => navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false});
+      try { return await open(); }
+      catch (error) {
+        // The previous iOS capture may still be releasing its audio route.
+        // Never retry denied permissions, or request audio after release.
+        if (!['NotReadableError','AbortError'].includes(error.name)) throw error;
+        await new Promise(resolve => setTimeout(resolve,150));
+        return this.capturing ? open() : null;
+      }
+    }
+
     start() {
       active = this;
       // Request the microphone directly in the user gesture. Neither network
       // requests nor a pending AudioContext.resume() should block capture.
-      const mic = navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false});
+      const mic = this.requestStream();
       const worklet = this.openAudio();
       mic.then(stream => {
         if (!this.capturing) return stopTracks(stream);
@@ -203,6 +215,13 @@
       if (!this.capturing || this.recording) return;
       if (!this.rate) {
         clearTimeout(this.startTimer);
+        // A reopened Web Audio graph can deliver only zero-filled frames.
+        // Keep the independent recording until we actually receive a signal.
+        if (this.backup && !data.some(sample => sample !== 0)) {
+          if (this.queue.length >= 8) this.queue.shift();
+          this.queue.push(data);
+          return;
+        }
         this.rate = this.context.sampleRate;
         this.flush();
         if (this.backup) this.discardBackup();
@@ -243,6 +262,7 @@
       this.closeAudio();
       if (!this.backup) return this.onerror({error:'audio-capture'});
       this.recording = this.backup;
+      this.queue = []; // Any silent lead-in is already in the recorded clip.
       this.backup = null;
       this.onmodechange?.();
     }

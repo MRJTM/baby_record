@@ -1121,6 +1121,7 @@ function showVoice(message = '') {
   button.setAttribute('aria-pressed',String(pressed));
   if (!button.disabled) $('span',button).textContent = pressed ? '松开结束' : '按住说话';
   $('#voice-status').textContent = message;
+  $('#voice-panel [data-local-retry]')?.remove();
   $('#voice-panel').classList.toggle('hidden',!message);
 }
 
@@ -1142,7 +1143,7 @@ function cancelVoice(message = '', retainedAudio = null) {
   if (voice) {
     clearTimeout(voice.hint);
     clearTimeout(voice.timer);
-    if (!voice.ended && voice.recognition !== retainedAudio) abortRecognition(voice.recognition);
+    if (!voice.ended && !voice.interrupted && voice.recognition !== retainedAudio) abortRecognition(voice.recognition);
     detachPress(voice);
   }
   showVoice(message);
@@ -1157,11 +1158,35 @@ function waitForTranscript(voice) {
   detachPress(voice);
   showVoice('正在转成文字…');
   // Allow a longer decode only when capture has explicitly ended.
-  const timeout = voice.ended ? 250 :
+  const timeout = voice.interrupted ? 650 : voice.ended ? 250 :
     voice.audioEnded ? (voice.recognition.recording ? 12000 : 4000) : 1500;
   voice.timer = setTimeout(() => {
-    if (state.voice === voice) cancelVoice(voice.heard ? '已保留识别到的文字，请核对后发送' : '没有识别到文字，请重新按住说话');
+    if (state.voice !== voice) return;
+    if (voice.heard) return cancelVoice('已保留识别到的文字，请核对后发送');
+    if (voice.interrupted) return browserVoiceInterrupted();
+    cancelVoice('没有识别到文字，请重新按住说话');
   },timeout);
+}
+
+function browserVoiceInterrupted() {
+  const select = $('#speech-mode');
+  if ($('#speech-setting').classList.contains('hidden')) return cancelVoice('浏览器没有返回文字，请重新按住说话');
+  if (select.value === 'auto' && $('#voice-button').dataset.localReady === 'true') {
+    return cancelVoice('浏览器没有返回文字，再按住将使用本机识别');
+  }
+  cancelVoice('浏览器没有返回文字');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ask-again';
+  button.dataset.localRetry = '';
+  button.textContent = '改用本机识别';
+  button.onclick = () => {
+    showVoice();
+    select.value = 'device';
+    select.dispatchEvent(new Event('change'));
+    if (!$('#voice-button').disabled) showVoice('已切换到本机识别，请重新按住说话');
+  };
+  $('#voice-panel').appendChild(button);
 }
 
 function releaseVoice() {
@@ -1281,11 +1306,21 @@ function startVoice(pointerId, bounds, touch = false) {
       voice.heard = true;
       voice.final = results.every(r => r.isFinal);
       if (!composeSpeech(input,voice.range,transcript)) return cancelVoice('已达到字数上限，请检查文字后发送');
-      if (voice.ended && voice.final) cancelVoice();
+      if ((voice.ended || voice.interrupted) && voice.final) cancelVoice();
     };
     recognition.onerror = event => {
       if (state.voice !== voice) return;
+      // On release WebKit may dispatch 'aborted' before its queued result.
+      // Capture has already stopped. Do not abort the recognizer a second
+      // time or reopen it. Only this draft can consume a late result.
+      if (voice.phase === 'finishing' && (event.error === 'aborted' || !event.error)) {
+        if (voice.interrupted) return;
+        voice.interrupted = true;
+        if (voice.final) return cancelVoice();
+        return waitForTranscript(voice);
+      }
       if (voice.heard && voice.phase === 'finishing') return cancelVoice();
+      if (event.error === 'aborted' && !voice.heard) return browserVoiceInterrupted();
       const errors = {
         'not-allowed':'无法使用话筒，请检查麦克风和语音识别权限',
         'model':'本机语音中断，请重新按住说话',
@@ -1302,7 +1337,7 @@ function startVoice(pointerId, bounds, touch = false) {
       if (state.voice !== voice || voice.ended) return;
       voice.ended = true;
       if (voice.final) cancelVoice();
-      else waitForTranscript(voice);
+      else if (!voice.interrupted) waitForTranscript(voice);
     };
     voice.timer = setTimeout(() => {
       if (state.voice === voice) cancelVoice('未能打开麦克风，请检查权限后重新按住');

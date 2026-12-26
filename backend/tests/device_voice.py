@@ -37,6 +37,10 @@ with sync_playwright() as pw:
           window.tracks=[];
           Object.defineProperty(navigator,'mediaDevices',{value:{
             async getUserMedia(){
+              if (window.busy) {
+                window.busy=false;
+                throw new DOMException('releasing previous stream','NotReadableError');
+              }
               const ctx=window.generator;
               const out=ctx.createMediaStreamDestination();
               const node=ctx.createBufferSource();
@@ -83,6 +87,21 @@ with sync_playwright() as pw:
                 page.locator(".composer-button.send").tap()
                 expect(page.locator(".message.assistant").last).to_contain_text("已收到")
                 expect(entry).to_have_value("")
+            if i==1:
+                # Simulate a second Web Audio graph that produces packets of
+                # digital silence even though the original track is working.
+                page.evaluate("""()=>{
+                    const proto=AudioContext.prototype;
+                    window.originalSource=proto.createMediaStreamSource;
+                    proto.createMediaStreamSource=function(stream){
+                      const gain=this.createGain();
+                      gain.gain.value=0;
+                      originalSource.call(this,stream).connect(gain);
+                      return gain;
+                    };
+                }""")
+            if i==2:
+                page.evaluate("AudioContext.prototype.createMediaStreamSource=originalSource;window.busy=true")
             press(i)
             expect(mic).to_have_attribute("data-phase","listening")
             duration=page.evaluate("wavs[which].duration")

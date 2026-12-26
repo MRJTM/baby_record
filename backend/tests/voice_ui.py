@@ -263,6 +263,41 @@ with sync_playwright() as pw:
             else:
                 aborted()
             phase("idle")
+        # On a second press Safari can report an interruption during
+        # stop(), ahead of an already queued transcript. Do not abort twice.
+        hold()
+        js('last.result("宝宝醒了")')
+        finish()
+        js('last.result("宝宝醒了",true);last.onend()')
+        hold()
+        js("""() => {last.stop=function(){
+            this.stopped=true;
+            this.onerror({error:'aborted'});
+            this.onend();
+        }}""")
+        page.mouse.up()
+        js('last.result("换了一次尿布",true)')
+        expect(entry).to_have_value("宝宝醒了，换了一次尿布")
+        assert js("last.aborts===0 && last.stopped")
+        phase("idle")
+        assert sent == ["刚才，瓶喂95毫升"]
+        entry.fill("")
+        entry.blur()
+        hold()
+        finish()
+        js('last.onerror({error:"aborted"});last.onend()')
+        phase("idle")
+        expect(entry).to_have_value("")
+        expect(page.locator("#voice-status")).to_contain_text("没有返回文字")
+        assert js("last.aborts===0")
+        hold()
+        js('last.result("刚刚")')
+        finish()
+        js('last.onerror({error:"aborted"});last.onend()')
+        phase("idle")
+        expect(entry).to_have_value("刚刚")
+        entry.fill("")
+        entry.blur()
         # A stuck stop must fall back to abort even if no end event ever arrives.
         hold()
         finish()
