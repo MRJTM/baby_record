@@ -173,6 +173,8 @@ test('小漪只接收近期宝宝口述及相关改口，保留原句，过滤�
   const parse=(query,time=1000)=>voiceInput({query,time},500,2000);
   assert.equal(parse('小爱同学，宝宝刚才睡了一个小时').text,'宝宝刚才睡了一个小时');
   assert.ok(parse('不对，是半小时').fix);
+  for (const text of ['换尿布','记录一下换尿布','记录宝宝换了一次尿布','宝宝换了拉拉裤']) assert.equal(parse(text)?.text,text);
+  for (const text of ['换尿布吗','提醒我换尿布','我没换尿布']) assert.equal(parse(text),null);
   for(const text of ['我睡了一小时','记录会议一个小时','宝宝睡了吗','播放宝宝睡眠音乐','宝宝喝了多少奶','不要记录宝宝睡了半小时','打开卧室灯','宝宝明天要睡一小时','验证码是123456']) assert.equal(parse(text),null,text);
   assert.equal(parse('宝宝睡了一小时',500),null);
 });

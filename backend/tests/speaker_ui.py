@@ -136,6 +136,16 @@ with sync_playwright() as pw:
         expect(page.locator('#messages .user .message-meta')).to_have_count(3)
         expect(page.locator('#messages .parsed-record')).to_have_count(1)
         expect(page.locator('#messages .parsed-record')).to_contain_text('15:29')
+        change={'id':'change','source':'xiaoai','type':'diaper','diaperKind':None,
+                'startAt':'2026-12-26T16:20:56','endAt':'2026-12-26T16:20:56','updatedAt':'1'}
+        push(4,'记录宝宝换了一次尿布','已记录 16:20 换尿布一次。',change)
+        card=page.locator('#messages .parsed-record').last
+        expect(card).to_contain_text('换尿布')
+        expect(card).to_contain_text('1 次')
+        card.get_by_role('button',name='查看记录').click()
+        expect(page.locator('#diaper-kind .active')).to_have_text('只记换尿布')
+        expect(page.locator('#field-start')).to_have_value('16:20')
+        page.click('#cancel-record')
         page.goto(url.rstrip('/')+'/#speaker')
         expect(page.locator('#mi')).to_be_visible()
         assert not errors, errors

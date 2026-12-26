@@ -168,6 +168,15 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     assert.equal((await voiceRecords()).length,5);
     assert.match(await voice('宝宝睡了一个小时，不对，是半小时','17:25',{action:'add',kind:'sleep',value:30}),/30 分钟/);
     assert.equal((await voiceRecords()).length,6);
+    for (const plan of [{action:'clarify'},null]) {
+      await voice('记录宝宝换了一次尿布','17:35',plan);
+    }
+    assert.match(await voice('记录一下换尿布','18:15',{action:'add',kind:'wet'}),/18:15 换尿布一次/);
+    assert.match(await voice('宝宝换了一片纸尿裤','18:25',null),/18:25 换尿布一次/);
+    assert.match(await voice('今天下午三点半换了尿布','18:35',null),/15:30 换尿布一次/);
+    const diapers=(await voiceRecords()).map(r=>r.data).filter(d=>d.type==='diaper' && !d.diaperKind);
+    assert.deepEqual(diapers.map(d=>d.startAt.slice(11)).sort(),['15:30:00','17:35:00','18:15:00','18:25:00']);
+    assert.ok(diapers.every(d=>d.startAt===d.endAt && d.diaperKind===null));
     await identify(b.token);
     assert.deepEqual(await voiceTurns(),[]);
     await identify(a.token);

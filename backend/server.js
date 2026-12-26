@@ -214,6 +214,7 @@ async function save(db, baby, input, id) {
 }
 
 async function chat(session, babyId, body) {
+  const now=new Date();
   const text = cleanText(body.text,2000);
   const { threadId, id } = body;
   if (!validId(id) || !validId(threadId) || !text) fail(400, '请输入聊天内容');
@@ -225,7 +226,7 @@ async function chat(session, babyId, body) {
   };
   // Do not hold an open database transaction while waiting for the model.
   if (body.imageId && !baby.images.some(i=>i.id===body.imageId && i.enabled)) fail(404,'资料不可用，请重新选择');
-  const result = await ask(baby,threadId,text,{imageId:body.imageId,library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
+  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
     const {rows} = await db.query(`select data from baby_record.records
       where baby_id=$1 and account_id=baby_record.owner_id()
       and data->>'startAt' >= $2 and data->>'startAt' < $3
@@ -368,9 +369,10 @@ async function api(req,res,url) {
         // Include turns with no record (clarifications and repeats), and naps
         // which started yesterday. Keep legacy rows unchanged for older PWAs.
         const {rows:turns}=await db.query(`select t.id,t.thread_id as "threadId",t.created_at as time,
-          t.question,t.answer as reply,t.record_id as "recordId",r.data as record
+          t.question,case when t.record_id is null and r.id is not null then '已核对并补记。' else t.answer end as reply,
+          r.id as "recordId",r.data as record
           from baby_record.chat_turns t left join baby_record.records r
-          on r.account_id=t.account_id and r.baby_id=t.baby_id and r.id=t.record_id
+          on r.account_id=t.account_id and r.baby_id=t.baby_id and r.id=coalesce(t.record_id,'recovered-'||t.id::text)
           where t.account_id=baby_record.owner_id() and t.baby_id=$1 and t.id::text like 'a10a1___-____-8%'
           and t.created_at>=$2::timestamptz and t.created_at<$2::timestamptz+interval '24 hours'
           order by t.created_at`,[baby,day+'T00:00:00+08:00']);

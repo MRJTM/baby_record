@@ -469,8 +469,8 @@ function bindMiSpeaker() {
     const active=data.state==='active',scan=data.state==='scan',choose=data.state==='choose';
     showPair(data,active && data.id===bindingId);
     if (data.state!=='loading') bindingId=null;
-    $('#mi-examples').textContent=data.voiceChat?'宝宝刚才睡了一个小时\n不对，是半小时\n宝宝刚喝了 120 毫升奶':data.supportsSleep?'宝宝刚刚喝奶了一百毫升\n宝宝刚才睡了一小时\n宝宝睡着了 · 宝宝醒了':'记录宝宝喝奶一百二十毫升';
-    $('#mi-scope').textContent=data.voiceChat?'宝宝吃睡、排泄相关口述及紧接着的改口会存入小漪对话，并将原话和近期相关记录发给 DeepSeek 判断。改口请在 5 分钟内说，其他对话会先在本机过滤。':data.supportsSleep?'明确的宝宝瓶喂和睡眠陈述会自动记账。':'当前仅支持以「记录」开头、带奶量的瓶喂口令。';
+    $('#mi-examples').textContent=data.voiceChat?'宝宝刚才睡了一个小时\n不对，是半小时\n宝宝刚喝了 120 毫升奶\n记录一下换尿布':data.supportsSleep?'宝宝刚刚喝奶了一百毫升\n宝宝刚才睡了一小时\n宝宝睡着了 · 宝宝醒了':'记录宝宝喝奶一百二十毫升';
+    $('#mi-scope').textContent=data.voiceChat?'宝宝吃睡、换尿布等相关口述及紧接着的改口会存入小漪对话，并将原话和近期相关记录发给 DeepSeek 判断。改口请在 5 分钟内说，其他对话会先在本机过滤。':data.supportsSleep?'明确的宝宝瓶喂和睡眠陈述会自动记账。':'当前仅支持以「记录」开头、带奶量的瓶喂口令。';
     error.textContent=data.error||'';
     stop.classList.toggle('hidden',!data.id);
     stop.textContent=active?'解除绑定':'取消登录';
@@ -787,7 +787,13 @@ function startSpeakerUpdates() {
           turn.recordIds=[];
         }
       }
-      for (const {record,...turn} of [...rows,...turns]) if (turn.id && !state.turns.some(t=>t.id===turn.id)) state.turns.push(turn);
+      for (const {record,...turn} of [...rows,...turns]) {
+        if (!turn.id) continue;
+        const old=state.turns.find(t=>t.id===turn.id);
+        if (!old) state.turns.push(turn);
+        else if (turn.recordId==='recovered-'+turn.id && !old.recordId)
+          Object.assign(old,turn,{recordIds:[turn.recordId],draft:null});
+      }
       state.turns.sort((a,b)=>new Date(a.time)-new Date(b.time));
       if (!chat) renderRecords();
       renderHomeRail();
@@ -946,7 +952,8 @@ function recordCard(record) {
           <div><small>体重</small><strong>${record.weightKg != null ? escapeHtml(record.weightKg)+' kg' : '—'}</strong></div>` : `
           <div><small>事项</small><strong>${escapeHtml(recordDisplay(record).title)}</strong></div>
           <div><small>开始</small><strong>${formatTime(record.startAt)}</strong></div>
-          <div><small>${record.type === 'feeding' && record.amountMl ? '奶量' : '时长'}</small><strong>${record.type === 'feeding' && record.amountMl ? `${record.amountMl} ml` : durationText(minutesOf(record), true)}</strong></div>
+          ${record.type === 'diaper' ? '<div><small>次数</small><strong>1 次</strong></div>' : `
+          <div><small>${record.type === 'feeding' && record.amountMl ? '奶量' : '时长'}</small><strong>${record.type === 'feeding' && record.amountMl ? `${record.amountMl} ml` : durationText(minutesOf(record), true)}</strong></div>`}
           `}
         </div>
         <div class="parsed-record-actions"><button data-open-record="${escapeHtml(record.id)}">查看记录</button>${record.type === 'growth' ? '<button data-growth-view>生长曲线</button>' : ''}<button class="undo" data-undo-record="${escapeHtml(record.id)}">撤销这条</button></div>
@@ -1220,7 +1227,7 @@ function openRecordDialog(id = null, turn = null, initialType = 'feeding') {
   $('#field-side').value = record?.side || 'both';
   $('#field-note').value = record?.note || '';
   setSegmented('#feeding-method', record?.feedingMethod || 'breast');
-  setSegmented('#diaper-kind', record?.diaperKind || 'wet');
+  setSegmented('#diaper-kind', record?.type==='diaper' ? record.diaperKind || '' : 'wet');
   updateRecordForm();
   dialog.showModal();
 }

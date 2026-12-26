@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 // No real model requests or credentials in the regression suite.
 process.env.DEEPSEEK_API_KEY = 'test';
-const { ask, reviewTurn } = await import('../agent.js');
+const { ask, reviewTurn, diaperChange } = await import('../agent.js');
 const baby = { profile:{ birthDate:'2026-01-01' }, records:[], turns:[
   {threadId:'test',question:'无效历史',reply:'   '},
   {threadId:'test',question:'正常历史',reply:'有内容'},
@@ -81,7 +81,7 @@ test('模型确认但未返回事件时，明确的事件能在一次重试后�
   const breast = await ask(baby,'test','早上8点母乳亲喂左边20分钟');
   assert.equal(breast.record.side,'left');
   assert.equal(breast.record.endAt.slice(11),'08:20:00');
-  assert.equal(calls.length,8);
+  assert.equal(calls.length,6); // Explicit diaper change needs no model retry.
 });
 
 test('历史只带已保存的事件字段，不让模型模仿没有关联记录的确认语',async t => {
@@ -153,4 +153,34 @@ test('未授权或删除的资料不能从聊天历史恢复，模型失败时�
   const fallback=await ask(archive,'test','这张图写的什么？',{imageId:'a',library:async()=>[doc]});
   assert.match(fallback.reply,/核对原图/);
   assert.equal(fallback.sources[0].id,'a');
+});
+
+test('单次换尿布未报时间取发送时刻，不猜排泄类型，明确时间优先',async t=>{
+  const calls=model(t);
+  const now=new Date('2026-12-26T16:02:56Z');
+  for (const text of ['记录一下换尿布','记录宝宝换了一次尿布','小宝宝刚换了一片尿不湿','给宝宝换了纸尿裤','换尿布','刚才给宝宝换了一张尿片']) {
+    const result=await ask(baby,'test',text,{now});
+    const at='2026-12-27T00:02:56';
+    assert.deepEqual(result.record,{type:'diaper',startAt:at,endAt:at,diaperKind:null},text);
+    assert.match(result.reply,/00:02 换尿布一次/);
+    assert.doesNotMatch(result.reply,/小便|大便/);
+  }
+  assert.equal(calls.length,0);
+  assert.equal(diaperChange('十分钟前换尿布',now).startAt,'2026-12-26T23:52:56');
+  assert.equal(diaperChange('昨晚8点半换了尿布',now).startAt,'2026-12-26T20:30:00');
+  assert.equal(diaperChange('记录下午三点换尿布',now).startAt,'2026-12-27T15:00:00');
+  assert.equal(diaperChange('换尿布，大小便都有',now).diaperKind,'mixed');
+  assert.equal(diaperChange('宝宝换了一次尿布，大便',now).diaperKind,'dirty');
+  for(const text of ['不换尿布','换尿布了吗','换尿布？','准备换尿布','一会给宝宝换尿布','提醒我换尿布','昨天换尿布','换了两次尿布','宝宝换了尿布又喝了奶','没有换尿布','取消记录换尿布'])
+    assert.equal(diaperChange(text,now),null,text);
+});
+
+test('大模型没有返回时间或臆造时间时，明确的当下事件使用消息时间',async t=>{
+  const now=new Date('2026-12-26T08:20:56Z');
+  const event={type:'feeding',feedingMethod:'bottle',amountMl:98};
+  model(t,...[undefined,'2026-12-23T18:00:00','2026-12-26T09:00:00'].map(startAt=>
+    JSON.stringify({reply:'已记录',record:{...event,startAt}})));
+  for (const text of ['记录一下瓶喂98毫升','宝宝喝了98毫升奶'])
+    assert.equal((await ask(baby,'test',text,{now})).record.startAt,'2026-12-26T16:20:56');
+  assert.equal((await ask(baby,'test','九点瓶喂98毫升',{now})).record.startAt,'2026-12-26T09:00:00');
 });

@@ -1,6 +1,6 @@
 // XiaoAI is an input source for 小漪. Only an opted-in device can enter this
 // path. Never pass credentials, profile details or unrelated speech to the model.
-import { ask, spokenNumbers } from './agent.js';
+import { ask, spokenNumbers, diaperChange, diaperLabel } from './agent.js';
 import { calendar } from './harness.js';
 import { uuidFor } from './xiaoai.js';
 
@@ -24,6 +24,7 @@ export function voiceInput({query,time},start,now=Date.now()) {
   const fix=correction.test(s);
   const subject=/^(?:请|帮我|请帮我)?(?:用宝宝成长记)?(?:记录|记一下|记一笔|刚才|刚刚|现在|刚|今天|给|小宝宝|宝宝|孩子)/.test(s)
     && /宝宝|孩子|记录|记一下|记一笔/.test(s);
+  if (!fix && diaperChange(text,new Date(time))) return {text,time,fix:false,inline:false};
   if ((!subject && !fix) || !/睡|入眠|醒|喝奶|喂奶|奶粉|吃奶|瓶喂|尿|便便|大便|毫升|ml|分钟|小时/i.test(s)) return null;
   if (!fix && !/睡|入眠|醒|奶|瓶喂|尿|便便|大便/.test(s)) return null;
   if (!/宝宝|孩子/.test(s) && !fix && /我睡|妈妈|爸爸|会议|开会|定时|工作/.test(s)) return null;
@@ -46,6 +47,8 @@ function facts(text) {
 
 function decide(input,parsed,plan,previous) {
   const {text,time,fix}=input, at=timeAt(time);
+  const change=!fix && !input.inline && diaperChange(text,new Date(time));
+  if (change) return change;
   const {s,durations,amounts}=facts(text);
   if (/昨天|前天|昨晚|之前|[点时]:?\d|\d点|\d:|小时前|分钟前|以后|一会|可能|应该喝|要睡|要喝|[.～~]|[至到]少/.test(s) && !parsed) return null;
   if (plan?.action==='clarify' || plan?.action==='ignore') return null;
@@ -150,7 +153,7 @@ export async function speakerChat(session,scope,input,parsed,normalize,assistant
       if (old) await db.query('update baby_record.records set data=$3 where baby_id=$1 and id=$2',[baby,old.id,record]);
       else await db.query('insert into baby_record.records(baby_id,id,data) values ($1,$2,$3)',[baby,record.id,record]);
       const label=record.type==='feeding'?'瓶喂 '+record.amountMl+' 毫升':record.type==='diaper'?
-        (record.diaperKind==='wet'?'小便':'大便'):record.endAt?
+        diaperLabel(record):record.endAt?
         '睡眠 '+Math.round((dateMs(record.endAt)-dateMs(record.startAt))/60000)+' 分钟（'+hm(record.startAt)+'–'+hm(record.endAt)+'）':hm(record.startAt)+' 入睡';
       return {record,reply:(fix?'已更正为':'已记录')+label+'。'};
     }
