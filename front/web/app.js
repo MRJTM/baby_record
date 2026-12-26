@@ -414,9 +414,11 @@ function bindMiSpeaker() {
   const open=$('#open-speaker'),dialog=$('#mi'),qr=$('#mi-qr'),devices=$('#mi-devices');
   const action=$('#mi-action'),stop=$('#mi-stop'),error=$('#mi .error'),info=$('#mi-status');
   const path='/local-speaker';
-  let current,timer,version=0;
+  let current,timer,countdown,version=0;
   open.classList.remove('hidden');
   function render(data) {
+    clearInterval(countdown);
+    const previous=current;
     current=data;
     const active=data.state==='active',scan=data.state==='scan',choose=data.state==='choose';
     const baby=state.babies.find(b=>b.id===(data.baby||state.babyId));
@@ -424,10 +426,12 @@ function bindMiSpeaker() {
     error.textContent=data.error||'';
     stop.classList.toggle('hidden',!data.id);
     stop.textContent=active?'解除绑定':'取消登录';
-    action.classList.toggle('hidden',!['idle','choose','active','failed'].includes(data.state));
-    action.textContent=active?'查看宝宝记录':choose?'开启自动同步':data.state==='failed'?'重新扫码':'登录小米账号';
+    action.classList.toggle('hidden',!['idle','choose','active','failed','scan','retryList'].includes(data.state));
+    action.textContent=({active:'查看宝宝记录',choose:'开启自动同步',scan:'刷新二维码',
+      failed:'重新扫码',retryList:'重新获取音箱'})[data.state]||'登录小米账号';
+    if (previous?.id!==data.id) qr.removeAttribute('src');
     qr.classList.toggle('hidden',!scan || (!data.image && !qr.hasAttribute('src')));
-    if (data.image && scan) qr.src=data.image;
+    if (data.image && scan && qr.getAttribute('src')!==data.image) qr.src=data.image;
     if (!scan) qr.removeAttribute('src');
     devices.replaceChildren();
     if (choose || active) for (const d of data.devices) {
@@ -448,20 +452,34 @@ function bindMiSpeaker() {
         '。授权到 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。';
     } else {
       info.textContent=({
-        idle:'请登录音箱所属的小米账号，再选择要同步的设备。先在「我的宝宝」里切换要接收记录的宝宝。',
+        idle:previous?.state==='scan'?'二维码已过期，点击下方按钮重新登录。':'请登录音箱所属的小米账号，再选择要同步的设备。先在「我的宝宝」里切换要接收记录的宝宝。',
         other:'同一账号正在其他窗口配置，请先在原窗口完成或取消。',
         starting:'正在获取登录二维码…',
-        scan:qr.hasAttribute('src')?'使用手机米家 App 扫码，在手机上确认登录。请勿转发二维码。':'请在原窗口扫码，或取消登录后重新获取二维码。',
+        scan:'用手机米家 App 扫码并确认登录。请勿转发二维码。',
+        authorizing:'已收到手机确认，正在获取音箱权限…',
+        listing:'小米账号已登录，正在获取音箱列表…',
+        retryList:'小米账号已登录，可直接重试获取音箱。',
         choose:'已登录小米账号。请勾选允许读取对话的音箱，可多选。',
         failed:'登录没有完成。'
       })[data.state];
     }
-    if (scan || active || data.state==='starting') timer=setTimeout(()=>refresh(),active?6000:2200);
+    if (scan && data.until) {
+      const prompt=info.textContent;
+      const tick=()=>{
+        const left=Math.ceil((data.until-Date.now())/1000);
+        info.textContent=left>0?prompt+' 剩余 '+left+' 秒。':'二维码已过期，请刷新。';
+        if (left<=0) {qr.classList.add('hidden');clearInterval(countdown);}
+      };
+      countdown=setInterval(tick,1000);
+      tick();
+    }
+    if (scan || active || ['starting','authorizing','listing'].includes(data.state))
+      timer=setTimeout(()=>refresh(),active?6000:1500);
   }
   async function refresh(operation) {
     clearTimeout(timer);
     const seq=++version;
-    action.disabled=stop.disabled=true;
+    if (operation || current.state==='idle') action.disabled=stop.disabled=true;
     error.textContent='';
     try {
       const data=await (operation?operation():request(path));
@@ -484,10 +502,11 @@ function bindMiSpeaker() {
   };
   dialog.addEventListener('close',()=>{
     version++;
+    clearInterval(countdown);
     clearTimeout(timer);
     qr.removeAttribute('src');
     devices.replaceChildren();
-    if (current?.id && ['scan','choose','failed'].includes(current.state) && !stop.disabled)
+    if (current?.id && ['scan','choose','failed','authorizing','listing','retryList'].includes(current.state) && !stop.disabled)
       write(path,{id:current.id},'DELETE').catch(()=>{});
     current=null;
   });
@@ -497,6 +516,7 @@ function bindMiSpeaker() {
   };
   action.onclick=()=>{
     const {state:stage,id,baby}=current;
+    if (stage==='retryList') return refresh(()=>write(path,{id,baby,action:'retryList'}));
     if (stage==='active') {
       dialog.close();
       location.hash='records';
@@ -507,11 +527,11 @@ function bindMiSpeaker() {
       if (!keys.length) {error.textContent='请至少选择一台音箱';return;}
       return refresh(()=>write(path,{id,baby,action:'bind',devices:keys}));
     }
+    clearInterval(countdown);
+    qr.classList.add('hidden');
+    qr.removeAttribute('src');
     info.textContent='正在获取登录二维码…';
-    refresh(async()=>{
-      if (stage==='failed') await write(path,{id},'DELETE');
-      return write(path,{baby:state.babyId,action:'login'});
-    });
+    refresh(()=>write(path,{id,baby:baby||state.babyId,action:'login'}));
   };
 }
 

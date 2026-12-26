@@ -25,12 +25,19 @@ with sync_playwright() as pw:
                 data = r.request.post_data_json
                 assert data['baby'] == 'b'
                 if data['action'] == 'login':
-                    state.update(state='scan', baby='b', id='id', image='/icon-192.png')
+                    if state['state']=='scan':
+                        assert data['id']=='id'
+                        state.update(id='fresh', image='/icon-512.png')
+                    else:
+                        state.update(state='scan', baby='b', id='id', image='/icon-192.png', until=2500000000000)
+                elif data['action']=='retryList':
+                    assert data['id']=='fresh'
+                    state.update(state='choose', devices=[{'key':'a','name':'卧室','hardware':'X8F'}])
                 else:
                     assert data['devices'] == ['a']
                     state.update(state='active', until=1800000000000)
-            elif state['state'] == 'scan':
-                state.update(state='choose', devices=[{'key':'a','name':'卧室','hardware':'X8F'}])
+            elif state['state'] == 'scan' and state['id']=='fresh':
+                state.update(state='retryList')
             r.fulfill(json=state)
         page.route('**/api/local-speaker', speaker)
         page.goto(url)
@@ -39,6 +46,10 @@ with sync_playwright() as pw:
         expect(page.locator('#mi-target')).to_contain_text('音箱测试')
         page.click('#mi-action')
         expect(page.locator('#mi-qr')).to_be_visible()
+        expect(page.locator('#mi-status')).to_contain_text('剩余')
+        page.get_by_role('button',name='刷新二维码').click()
+        expect(page.locator('#mi-qr')).to_have_attribute('src','/icon-512.png')
+        page.get_by_role('button',name='重新获取音箱').click()
         page.check('#mi-devices input')
         page.click('#mi-action')
         expect(page.locator('#mi-stop')).to_have_text('解除绑定')

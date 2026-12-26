@@ -74,3 +74,56 @@ test('绑定锁定登录会话、账号、宝宝和勾选的音箱，重复轮�
   assert.equal(ids.length,count);
   assert.equal((await call('one','GET')).state,'idle');
 });
+
+test('手机确认可省略 code，签名使用原始大整数，授权和列表错误分开显示',async t=>{
+  const {createHash}=await import('node:crypto');
+  const signal=new AbortController().signal;
+  let permit=false,signature;
+  t.mock.method(globalThis,'fetch',async url=>{
+    const u=new URL(url);
+    if (u.pathname==='/lp') return new Response('&&&START&&&{"userId":123,"nonce":1234567890123456789,"ssecurity":"test","location":"https://api2.mina.mi.com/sts"}');
+    if (u.pathname==='/sts') {
+      signature=u.searchParams.get('clientSign');
+      return new Response(null,{status:302,headers:permit?{'set-cookie':'serviceToken=TEST; Secure'}:{}});
+    }
+    return Response.json({code:13});
+  });
+  const run=()=>scan('https://ak.lp.account.xiaomi.com/lp',signal);
+  await assert.rejects(run,/没有授予音箱访问权限/);
+  assert.equal(signature,createHash('sha1').update('nonce=1234567890123456789&test').digest('base64'));
+  permit=true;
+  await assert.rejects(run,/音箱列表不可用.*13/);
+});
+
+test('新码替换旧码，延迟旧回调无效，获取设备失败可沿用授权重试',async()=>{
+  const baby=randomUUID(),account=randomUUID(),calls=[];
+  const cloud={
+    loginCode:async()=>({image:'png'+calls.length,lp:'private'}),
+    scan:(_,signal,progress)=>new Promise((resolve,reject)=>calls.push({resolve,reject,signal,progress})),
+    listDevices:async auth=>({...auth,devices:[{key:'a',id:'private',name:'卧室'}]})
+  };
+  const session=fn=>fn({query:async()=>({rowCount:1})},{id:account});
+  const bridge=createBridge(null,null,cloud);
+  const get=()=>bridge(session,account,'web','GET',{});
+  const login=(id,key='web')=>bridge(session,account,key,'POST',{action:'login',id,baby});
+  const a=await login();
+  assert.equal((await get()).image,'png0');
+  await assert.rejects(login(a.id,'else'),{status:409});
+  const b=await login(a.id);
+  assert.equal(b.image,'png1');
+  assert.equal(calls[0].signal.aborted,true);
+  calls[0].resolve({devices:[{name:'old'}]});
+  await assert.rejects(login(a.id),{status:409});
+  assert.equal((await get()).state,'scan');
+  calls[1].progress('listing',{cookie:'private',uid:'private'});
+  calls[1].reject(new Error('private'));
+  await new Promise(resolve=>setImmediate(resolve));
+  const retry=await get();
+  assert.equal(retry.state,'retryList');
+  assert.doesNotMatch(JSON.stringify(retry),/private|png/);
+  await bridge(session,account,'web','POST',{action:'retryList',id:b.id,baby});
+  assert.equal((await get()).state,'choose');
+  assert.equal(calls.length,2);
+  await assert.rejects(login(b.id),{status:409});
+  await bridge(session,account,'web','DELETE',{id:b.id});
+});

@@ -35,7 +35,7 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=6000) {
     if (!link.scope && link.key!==key) return {state:'other'};
     const {id,state,baby,until,checked,last,error}=link;
     const devices=(link.devices||[]).map(({name,key,hardware})=>({name,key,hardware}));
-    return {id,state,baby,until,checked,last,error,devices};
+    return {id,state,baby,until,checked,last,error,devices,image:link.image};
   }
   async function poll(link) {
     const {signal}=link.controller;
@@ -68,30 +68,44 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=6000) {
     link.next=setTimeout(()=>{link.task=poll(link);},Math.min(60000,interval*2**Math.min(4,link.failures)));
     link.next.unref();
   }
+  function finishLogin(link,promise) {
+    const {signal}=link.controller;
+    promise.then(auth=>{
+      if (signal.aborted) return;
+      if (!auth.devices.length) fail(409,'没有找到可用音箱，请确认登录的是音箱所属的小米账号。');
+      link.auth=auth;
+      link.devices=auth.devices;
+      link.state='choose';
+      expire(link,180000);
+    }).catch(error=>{
+      if (signal.aborted) return;
+      link.state=link.auth?'retryList':'failed';
+      link.error=error.status===409 || error.miLogin ? error.message:'小米登录未完成，请重新扫码。';
+      expire(link,180000);
+    }).finally(()=>{delete link.image;delete link.until;});
+  }
   async function start(link) {
     const {signal}=link.controller;
     try {
-      const {image,lp}=await cloud.loginCode(signal);
+      const {image,lp,until=Date.now()+300000}=await cloud.loginCode(signal);
       signal.throwIfAborted();
-      link.state='scan';
-      cloud.scan(lp,signal).then(auth=>{
+      Object.assign(link,{state:'scan',image,until});
+      expire(link,until-Date.now());
+      finishLogin(link,cloud.scan(lp,signal,(state,auth)=>{
         if (signal.aborted) return;
-        if (!auth.devices.length) fail(409,'没有找到可用音箱，请确认登录的是音箱所属的小米账号。');
-        link.auth=auth;
-        link.devices=auth.devices;
-        link.state='choose';
+        link.state=state;
+        delete link.image;
+        delete link.until;
+        if (auth) link.auth=auth;
         expire(link,180000);
-      }).catch(error=>{
-        if (signal.aborted) return;
-        link.state='failed';
-        link.error=error.status===409?error.message:'扫码过期或音箱服务未授权，请重新登录小米账号。';
-      });
-      return {...status(link,link.key),image};
+      }));
+      return status(link,link.key);
     } catch {
       if (!signal.aborted) remove(link);
       fail(502,'无法获取小米登录二维码，请稍后重试。');
     }
   }
+
   return async function handle(session,account,key,method,body) {
     const baby=body.baby;
     await session(async (db,user)=>{
@@ -103,7 +117,12 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=6000) {
     const link=links.get(account);
     if (method==='GET') return status(link,key);
     if (method==='POST' && body.action==='login') {
-      if (link) fail(409,'已有登录或绑定，请重新打开配置。');
+      if (link) {
+        // A late refresh must never tear down a successful login or a newer scan.
+        if (link.id!==body.id || link.key!==key || link.busy || link.baby!==baby ||
+            !['scan','failed'].includes(link.state)) fail(409,'登录进度已更新，正在重新检查。');
+        remove(link);
+      }
       const current={id:randomUUID(),key,account,baby,controller:new AbortController(),state:'starting'};
       links.set(account,current);
       expire(current,300000);
@@ -111,6 +130,12 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=6000) {
     }
     if (!link || link.id!==body.id || (!link.scope && link.key!==key)) fail(409,'绑定已变化，请重新打开配置。');
     if (link.busy) fail(409,'正在更新，请稍候');
+    if (method==='POST' && body.action==='retryList' && link.state==='retryList' && baby===link.baby) {
+      link.state='listing';
+      delete link.error;
+      finishLogin(link,cloud.listDevices(link.auth,link.controller.signal));
+      return status(link,key);
+    }
     if (method==='DELETE') {
       link.busy=true;
       remove(link);
