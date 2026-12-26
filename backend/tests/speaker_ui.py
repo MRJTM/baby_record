@@ -66,16 +66,19 @@ with sync_playwright() as pw:
         page.click('#mi-action')
         expect(page.locator('#mi-pair-title')).to_have_text('配对成功')
         expect(page.locator('#mi-names')).to_contain_text('卧室 · X8F')
-        expect(page.locator('#mi-sync')).to_have_text('同步正常')
+        expect(page.locator('#mi-sync')).to_have_text('连接正常')
+        expect(page.locator('#mi-types')).to_contain_text('睡眠记录尚未启用')
         expect(page.locator('#mi-stop')).to_have_text('解除绑定')
         assert page.locator('#mi').evaluate('d=>d.scrollWidth<=d.clientWidth')
         page.locator('#mi [data-close]').click()
         page.locator('[data-account]:visible').first.click()
         expect(page.locator('#mi-badge')).to_have_text('已配对')
         state['error']='暂时无法读取音箱，正在重试。'
+        state['supportsSleep']=True
         page.click('#open-speaker')
         expect(page.locator('#mi-pair-title')).to_have_text('已配对')
         expect(page.locator('#mi-sync')).to_have_text('同步重试中')
+        expect(page.locator('#mi-types')).to_have_text('可记录瓶喂和睡眠')
         page.click('#mi-switch')
         assert state['state']=='active' and '扫码' in confirmations[0]
         page.click('#mi-switch')

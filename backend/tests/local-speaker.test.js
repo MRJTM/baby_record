@@ -148,6 +148,15 @@ test('自然陈述可记奶量、跨日睡眠时长及入睡和醒来，忽略�
     assert.equal(parse(query)?.amount,100,query);
   }
   const t=time-60000;
+  for (const q of ['小宝宝睡了一小时','宝宝睡了一小时','刚刚宝宝睡了一小时','小爱同学，小宝宝睡了一个小时。']) {
+    const event=parse(q,t);
+    assert.equal(event?.kind,'sleep',q);
+    assert.equal(event.minutes,60);
+    assert.equal(event.at,'2026-12-26T13:58:00');
+  }
+  assert.equal(parse('刚刚小宝宝喝奶一百毫升').amount,100);
+  for (const q of ['小宝宝睡了一小时吗','小宝宝没睡一小时','小宝宝睡一小时够不够','小宝宝一会儿要睡一小时'])
+    assert.equal(parse(q),null,q);
   assert.deepEqual(parse('宝宝刚才睡了一小时',t),{
     kind:'sleep',minutes:60,at:'2026-12-26T13:58:00',endAt:'2026-12-26T14:58:00',requestId:String(t)
   });

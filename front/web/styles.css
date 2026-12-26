@@ -708,6 +708,7 @@ button:disabled { opacity:.55; cursor:wait; }
 #mi-pair[data-state="active"] svg { stroke-width:2.7; }
 #mi-names { font-size:16px; font-weight:650; margin-top:12px; color:var(--ink); line-height:1.45; white-space:pre-line; }
 #mi-target { margin-top:6px; font-size:14px; line-height:1.55; }
+#mi-types { margin-top:6px; font-size:13px; line-height:1.5; }
 #mi-status { color:#69585f; margin-top:14px; white-space:pre-line; }
 #mi-examples { white-space:pre-line; color:#69585f; }
 #mi .error:empty + #mi-action { margin-top:16px; }

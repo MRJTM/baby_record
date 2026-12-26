@@ -122,6 +122,11 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
       ['sleep','13:58','14:58',undefined],['feeding','14:59',undefined,100],['sleep','15:03','15:22',undefined]
     ]);
     assert.equal((await rows('select id from baby_record.records where baby_id=$1',[first])).length,0);
+    await submitPhrase('小宝宝睡了一小时','16:59');
+    const repeated=await submitPhrase('刚刚宝宝睡了一小时','17:00');
+    assert.match(repeated.response.to_speak.text,/未重复记录/);
+    const sleeps=await rows("select data from baby_record.records where baby_id=$1 and data->>'type'='sleep' and data->>'startAt'>='2026-12-26T15:59:00'",[second]);
+    assert.deepEqual(sleeps.map(r=>[r.data.startAt,r.data.endAt]),[['2026-12-26T15:59:00','2026-12-26T16:59:00']]);
     await authorizeSpeaker(db,scope,a.account,second,false);
     await identify(grantHash(scope));
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);

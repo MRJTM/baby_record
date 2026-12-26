@@ -452,7 +452,9 @@ function bindMiSpeaker() {
     sync.classList.toggle('hidden',!active);
     const stale=data.checked && Date.now()-data.checked>90000;
     sync.dataset.warn=String(!!(data.error||stale));
-    sync.textContent=data.error?'同步重试中':stale?'同步延迟':data.checked?'同步正常':'正在连接';
+    sync.textContent=data.error?'同步重试中':stale?'同步延迟':data.checked?'连接正常':'正在连接';
+    $('#mi-types').classList.toggle('hidden',!active);
+    $('#mi-types').textContent=data.supportsSleep?'可记录瓶喂和睡眠':'当前仅支持瓶喂，请先说「记录」。睡眠记录尚未启用。';
     expiry.classList.toggle('hidden',!active);
     expiry.textContent=active?'授权至 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。':'';
     change.classList.toggle('hidden',!active);
@@ -491,7 +493,7 @@ function bindMiSpeaker() {
     if (active) {
       const clock=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
       info.textContent=(data.checked?'上次检查 '+clock(data.checked):'正在检查音箱连接…')+
-        (data.last?'\n'+(data.last.summary||'已记 '+data.last.at.slice(11,16)+' 瓶喂 '+data.last.amount+' 毫升'):' · 等待新记录');
+        (data.last?'\n'+data.last.at.slice(11,16)+' · '+(data.last.summary||'已记瓶喂 '+data.last.amount+' 毫升'):' · 暂无新记录');
     } else {
       info.textContent=({
         loading:'正在连接家庭 Mac…',

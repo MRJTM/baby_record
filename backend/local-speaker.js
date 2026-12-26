@@ -25,7 +25,7 @@ export function parseSpeakerEvent({query,time},start,now=Date.now()) {
       typeof query!=='string' || query.length>100) return null;
   const text=query.normalize('NFKC').replace(/[\s,，]/g,'').replace(/^小爱同学/,'').replace(/[。!]$/,'');
   const explicit=intent.test(text);
-  const phrase=text.replace(intent,'');
+  const phrase=text.replace(intent,'').replace(/小宝宝/g,'宝宝');
   // Allow complete, baby-specific statements without a command verb. Retain
   // the stricter intent requirement for abbreviated or ambiguous phrases.
   if (!explicit && !recentPrefix.test(phrase) && !/^(?:刚刚|刚才|刚)?给宝宝喂/.test(phrase)) return null;
@@ -91,7 +91,7 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
               if (signal.aborted || Date.now()>=link.until) fail(403,'授权失效');
               return recordSpeakerEvent(db,scope,command,normalize);
             });
-            link.last={amount:command.amount,at:command.at,summary:result.response.to_speak.text};
+            link.last={amount:command.amount,at:atShanghai(row.time),summary:result.response.to_speak.text};
             link.seen.set(eventKey,row.time);
           } catch {
             // Keep the event retryable. Preserve ordering for a sleep/wake pair.
