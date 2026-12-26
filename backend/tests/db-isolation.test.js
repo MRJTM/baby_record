@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
+import { authorizeSpeaker, grantHash, recordFeed } from '../xiaoai.js';
+import { parseFeed } from '../local-speaker.js';
 
 // Run with npm test. The fixture lives entirely inside a rolled-back transaction.
 test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', async () => {
@@ -77,6 +79,27 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     assert.deepEqual(await rows('select record_id from baby_record.chat_turns'),[{record_id:'one'}]);
     await rows('delete from baby_record.records where baby_id=$1',[first]);
     assert.deepEqual(await rows('select record_id from baby_record.chat_turns'),[{record_id:null}]);
+    const scope={account_id:a.account,baby_id:second,user_id:'test',device_id:'box',app_id:'test',
+      secret:randomBytes(32).toString('base64')};
+    await identify(b.token);
+    await assert.rejects(authorizeSpeaker(db,scope,b.account,second,true,168),{status:403});
+    await identify(a.token);
+    await authorizeSpeaker(db,scope,a.account,second,true,168);
+    const command=parseFeed({time:Date.now(),query:'记录宝宝喝奶一百三十五毫升'},Date.now()-1000);
+    const submit=()=>recordFeed(db,scope,command,item=>({...item,id:randomUUID()}));
+    await submit();
+    await submit();
+    const feeds=()=>rows("select baby_id,data->>'amountMl' as amount from baby_record.records");
+    assert.deepEqual(await feeds(),[{baby_id:second,amount:'135'}]);
+    await identify(b.token);
+    assert.deepEqual(await feeds(),[]);
+    await identify(a.token);
+    await rows('delete from baby_record.records where baby_id=$1',[second]);
+    await submit();
+    assert.deepEqual(await feeds(),[]);
+    await authorizeSpeaker(db,scope,a.account,second,false);
+    await identify(grantHash(scope));
+    assert.deepEqual(await rows('select * from baby_record.babies'),[]);
     await identify('');
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);
     assert.deepEqual(await rows('select * from baby_record.imports'),[]);

@@ -1,0 +1,143 @@
+import { calendar } from './harness.js';
+import { milkAmount, recordFeed, authorizeSpeaker, grantHash } from './xiaoai.js';
+import { randomUUID, randomBytes } from 'node:crypto';
+import * as mi from './mi-cloud.js';
+
+function fail(status,message) { throw Object.assign(new Error(message),{status}); }
+export function parseFeed({query,time},start,now=Date.now()) {
+  if (!Number.isSafeInteger(time) || time<=start || time>now || now-time>300000 ||
+      typeof query!=='string' || query.length>100 ||
+      !/^(?:小爱同学[，,\s]*)?(?:用)?(?:宝宝成长记[，,\s]*)?(?:请)?(?:帮我)?(?:记录|记一下|记一笔)/u.test(query.trim())) return null;
+  const amount=milkAmount(query);
+  if (!amount) return null;
+  const date=calendar(new Date(time));
+  return {amount,at:date.today+'T'+date.time,requestId:String(time)};
+}
+
+// One in-memory binding per application account. Setup belongs to the exact
+// browser session. Restarting the Mac service discards all Mi credentials.
+export function createBridge(withGrant,normalize,cloud=mi,interval=6000) {
+  const links=new Map();
+  function remove(link) {
+    clearTimeout(link.expiry);
+    clearTimeout(link.next);
+    link.controller.abort();
+    links.delete(link.account);
+    link.auth=null;
+  }
+  function expire(link,ms) {
+    clearTimeout(link.expiry);
+    link.expiry=setTimeout(()=>remove(link),ms);
+    link.expiry.unref();
+  }
+  function status(link,key) {
+    if (!link) return {state:'idle'};
+    if (!link.scope && link.key!==key) return {state:'other'};
+    const {id,state,baby,until,checked,last,error}=link;
+    const devices=(link.devices||[]).map(({name,key,hardware})=>({name,key,hardware}));
+    return {id,state,baby,until,checked,last,error,devices};
+  }
+  async function poll(link) {
+    const {signal}=link.controller;
+    let failed=false;
+    for (const device of link.devices) {
+      if (signal.aborted) return;
+      try {
+        const rows=await cloud.recent(link.auth,device,signal);
+        for (const row of rows.sort((a,b)=>a.time-b.time)) {
+          if (signal.aborted || Date.now()>=link.until) return;
+          const command=parseFeed(row,link.start);
+          if (!command || link.seen.has(command.requestId)) continue;
+          const scope={...link.scope,device_id:device.id};
+          await withGrant(grantHash(link.scope),link.account,async db=>{
+            if (signal.aborted || Date.now()>=link.until) fail(403,'授权失效');
+            return recordFeed(db,scope,command,normalize);
+          });
+          link.last={amount:command.amount,at:command.at};
+          link.seen.add(command.requestId);
+        }
+        link.checked=Date.now();
+      } catch {
+        failed=true;
+      }
+    }
+    if (signal.aborted) return;
+    for (const id of link.seen) if (Number(id)<Date.now()-300000) link.seen.delete(id);
+    link.failures=failed?link.failures+1:0;
+    link.error=failed?'部分同步未确认，正在重试。持续失败请解除绑定后重新扫码。':null;
+    link.next=setTimeout(()=>{link.task=poll(link);},Math.min(60000,interval*2**Math.min(4,link.failures)));
+    link.next.unref();
+  }
+  async function start(link) {
+    const {signal}=link.controller;
+    try {
+      const {image,lp}=await cloud.loginCode(signal);
+      signal.throwIfAborted();
+      link.state='scan';
+      cloud.scan(lp,signal).then(auth=>{
+        if (signal.aborted) return;
+        if (!auth.devices.length) fail(409,'没有找到可用音箱，请确认登录的是音箱所属的小米账号。');
+        link.auth=auth;
+        link.devices=auth.devices;
+        link.state='choose';
+        expire(link,180000);
+      }).catch(error=>{
+        if (signal.aborted) return;
+        link.state='failed';
+        link.error=error.status===409?error.message:'扫码过期或音箱服务未授权，请重新登录小米账号。';
+      });
+      return {...status(link,link.key),image};
+    } catch {
+      if (!signal.aborted) remove(link);
+      fail(502,'无法获取小米登录二维码，请稍后重试。');
+    }
+  }
+  return async function handle(session,account,key,method,body) {
+    const baby=body.baby;
+    await session(async (db,user)=>{
+      if (user.id!==account) fail(403,'请核对成长记账号');
+      if (method==='POST' && (typeof baby!=='string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(baby) ||
+        !(await db.query('select id from baby_record.babies where id=$1 and account_id=$2',[baby,account])).rowCount))
+        fail(403,'请先选择当前账号的宝宝');
+    });
+    const link=links.get(account);
+    if (method==='GET') return status(link,key);
+    if (method==='POST' && body.action==='login') {
+      if (link) fail(409,'已有登录或绑定，请重新打开配置。');
+      const current={id:randomUUID(),key,account,baby,controller:new AbortController(),state:'starting'};
+      links.set(account,current);
+      expire(current,300000);
+      return start(current);
+    }
+    if (!link || link.id!==body.id || (!link.scope && link.key!==key)) fail(409,'绑定已变化，请重新打开配置。');
+    if (link.busy) fail(409,'正在更新，请稍候');
+    if (method==='DELETE') {
+      link.busy=true;
+      remove(link);
+      await link.task;
+      if (link.scope) await session(db=>authorizeSpeaker(db,link.scope,account,link.baby,false));
+      return {state:'idle'};
+    }
+    if (method!=='POST' || body.action!=='bind' || link.state!=='choose' || baby!==link.baby ||
+        !Array.isArray(body.devices) || !body.devices.length) fail(409,'请选择需要同步的音箱');
+    const selected=link.devices.filter(d=>body.devices.includes(d.key));
+    if (selected.length!==body.devices.length) fail(403,'音箱不属于当前登录');
+    if ([...links.values()].some(other=>other!==link && (other.scope||other.busy) && other.auth?.uid===link.auth.uid))
+      fail(409,'该小米账号已绑定，请在原成长记账号解除后再试。');
+    link.busy=true;
+    clearTimeout(link.expiry);
+    try {
+      const scope={app_id:'mac-mina-v1',user_id:link.auth.uid,device_id:'selected',account_id:account,
+        baby_id:baby,secret:randomBytes(32).toString('base64')};
+      const grant=await session(db=>authorizeSpeaker(db,scope,account,baby,true,168));
+      Object.assign(link,{state:'active',scope,devices:selected,until:+new Date(grant.expiresAt),
+        start:Date.now(),seen:new Set(),failures:0});
+      expire(link,link.until-link.start);
+      link.task=poll(link);
+      return status(link,key);
+    } catch (error) {
+      remove(link);
+      throw error;
+    } finally {link.busy=false;}
+  };
+}

@@ -409,7 +409,115 @@ function bindForm(id, callback) {
 }
 const accountsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('baby-record-account') : null;
 if (accountsChannel) accountsChannel.onmessage = () => location.reload();
+function bindMiSpeaker() {
+  if (!['localhost','127.0.0.1'].includes(location.hostname)) return;
+  const open=$('#open-speaker'),dialog=$('#mi'),qr=$('#mi-qr'),devices=$('#mi-devices');
+  const action=$('#mi-action'),stop=$('#mi-stop'),error=$('#mi .error'),info=$('#mi-status');
+  const path='/local-speaker';
+  let current,timer,version=0;
+  open.classList.remove('hidden');
+  function render(data) {
+    current=data;
+    const active=data.state==='active',scan=data.state==='scan',choose=data.state==='choose';
+    const baby=state.babies.find(b=>b.id===(data.baby||state.babyId));
+    $('#mi-target').textContent='记录到「'+(baby?.profile.name||'档案已变更')+'」';
+    error.textContent=data.error||'';
+    stop.classList.toggle('hidden',!data.id);
+    stop.textContent=active?'解除绑定':'取消登录';
+    action.classList.toggle('hidden',!['idle','choose','active','failed'].includes(data.state));
+    action.textContent=active?'查看宝宝记录':choose?'开启自动同步':data.state==='failed'?'重新扫码':'登录小米账号';
+    qr.classList.toggle('hidden',!scan || (!data.image && !qr.hasAttribute('src')));
+    if (data.image && scan) qr.src=data.image;
+    if (!scan) qr.removeAttribute('src');
+    devices.replaceChildren();
+    if (choose || active) for (const d of data.devices) {
+      const label=document.createElement('label');
+      if (choose) {
+        const box=document.createElement('input');
+        box.type='checkbox';
+        box.value=d.key;
+        label.append(box);
+      }
+      label.append(document.createTextNode(d.name+(d.hardware===d.name?'':' · '+d.hardware)));
+      devices.append(label);
+    }
+    if (active) {
+      const clock=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
+      info.textContent=(data.checked?'上次检查 '+clock(data.checked):'已绑定，正在检查音箱连接…')+
+        (data.last?' · 已记 '+data.last.at.slice(11,16)+' 瓶喂 '+data.last.amount+' 毫升':' · 等待新的瓶喂口令')+
+        '。授权到 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。';
+    } else {
+      info.textContent=({
+        idle:'请登录音箱所属的小米账号，再选择要同步的设备。先在「我的宝宝」里切换要接收记录的宝宝。',
+        other:'同一账号正在其他窗口配置，请先在原窗口完成或取消。',
+        starting:'正在获取登录二维码…',
+        scan:qr.hasAttribute('src')?'使用手机米家 App 扫码，在手机上确认登录。请勿转发二维码。':'请在原窗口扫码，或取消登录后重新获取二维码。',
+        choose:'已登录小米账号。请勾选允许读取对话的音箱，可多选。',
+        failed:'登录没有完成。'
+      })[data.state];
+    }
+    if (scan || active || data.state==='starting') timer=setTimeout(()=>refresh(),active?6000:2200);
+  }
+  async function refresh(operation) {
+    clearTimeout(timer);
+    const seq=++version;
+    action.disabled=stop.disabled=true;
+    error.textContent='';
+    try {
+      const data=await (operation?operation():request(path));
+      if (seq===version && dialog.open) render(data);
+    } catch(e) {
+      if (seq!==version || !dialog.open) return;
+      error.textContent=e.message;
+      timer=setTimeout(()=>refresh(),4500);
+    } finally {
+      if (seq===version) action.disabled=stop.disabled=false;
+    }
+  }
+  open.onclick=()=>{
+    $('#account').close();
+    $('#mi-owner').textContent=state.user.username;
+    render({state:'idle'});
+    dialog.showModal();
+    dialog.scrollTop=0;
+    refresh();
+  };
+  dialog.addEventListener('close',()=>{
+    version++;
+    clearTimeout(timer);
+    qr.removeAttribute('src');
+    devices.replaceChildren();
+    if (current?.id && ['scan','choose','failed'].includes(current.state) && !stop.disabled)
+      write(path,{id:current.id},'DELETE').catch(()=>{});
+    current=null;
+  });
+  stop.onclick=()=>{
+    if (current.state==='active' && !confirm('停止同步并清除本机小米登录？已保存的记录会保留。')) return;
+    refresh(()=>write(path,{id:current.id},'DELETE'));
+  };
+  action.onclick=()=>{
+    const {state:stage,id,baby}=current;
+    if (stage==='active') {
+      dialog.close();
+      location.hash='records';
+      return loadData(baby);
+    }
+    if (stage==='choose') {
+      const keys=$$('input:checked',devices).map(el=>el.value);
+      if (!keys.length) {error.textContent='请至少选择一台音箱';return;}
+      return refresh(()=>write(path,{id,baby,action:'bind',devices:keys}));
+    }
+    info.textContent='正在获取登录二维码…';
+    refresh(async()=>{
+      if (stage==='failed') await write(path,{id},'DELETE');
+      return write(path,{baby:state.babyId,action:'login'});
+    });
+  };
+}
+
+
 function bindAccount() {
+  bindMiSpeaker();
   bindAvatar();
   $$('[data-install]').forEach(button => button.onclick = () => $('#install').showModal());
   $('#retry').onclick = () => loadData();

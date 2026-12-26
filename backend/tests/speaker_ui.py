@@ -1,0 +1,51 @@
+"""Mac bridge setup UI with synthetic data only. No login or real Xiaomi access."""
+from playwright.sync_api import sync_playwright, expect
+import os
+
+url = os.environ.get('URL', 'http://127.0.0.1:18787/')
+with sync_playwright() as pw:
+    browser = pw.webkit.launch()
+    for width in (320, 430):
+        page = browser.new_page(viewport={'width': width, 'height': 932}, is_mobile=True,
+                                has_touch=True, service_workers='block', locale='zh-CN')
+        page.set_default_timeout(6000)
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('dialog', lambda d: d.accept())
+        baby = {'id':'b', 'profile':{'name':'音箱测试', 'birthDate':'2026-01-01'}}
+        page.route('**/api/session*', lambda r: r.fulfill(json={
+            'user':{'id':'u','username':'demo'},'babies':[baby],
+            'current':dict(baby, records=[], turns=[], images=[])}))
+        state = {'state':'idle'}
+        def speaker(r):
+            if r.request.method == 'DELETE':
+                state.clear()
+                state.update(state='idle')
+            elif r.request.method == 'POST':
+                data = r.request.post_data_json
+                assert data['baby'] == 'b'
+                if data['action'] == 'login':
+                    state.update(state='scan', baby='b', id='id', image='/icon-192.png')
+                else:
+                    assert data['devices'] == ['a']
+                    state.update(state='active', until=1800000000000)
+            elif state['state'] == 'scan':
+                state.update(state='choose', devices=[{'key':'a','name':'卧室','hardware':'X8F'}])
+            r.fulfill(json=state)
+        page.route('**/api/local-speaker', speaker)
+        page.goto(url)
+        page.locator('[data-account]:visible').first.click()
+        page.click('#open-speaker')
+        expect(page.locator('#mi-target')).to_contain_text('音箱测试')
+        page.click('#mi-action')
+        expect(page.locator('#mi-qr')).to_be_visible()
+        page.check('#mi-devices input')
+        page.click('#mi-action')
+        expect(page.locator('#mi-stop')).to_have_text('解除绑定')
+        assert page.locator('#mi').evaluate('d=>d.scrollWidth<=d.clientWidth')
+        page.click('#mi-stop')
+        expect(page.locator('#mi-action')).to_have_text('登录小米账号')
+        assert not errors, errors
+        page.close()
+        print('speaker WebKit', width, 'OK')
+    browser.close()

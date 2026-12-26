@@ -17,6 +17,7 @@ const { trialConfig, verifiedCommand, grantHash, authorizeSpeaker, recordFeed } 
 const { validId, validJPEG, imageRequest, attachLibrary, readLibrary, linkSources } = await import('./library.js');
 const { ask, reviewTurn } = await import('./agent.js');
 
+const localSpeaker = hosted ? null : (await import('./local-speaker.js')).createBridge(withSpeakerGrant,normalizeRecord);
 const PORT = Number(process.env.PORT || 18787);
 const HOST = '127.0.0.1';
 const invite = process.env.BABY_INVITE_CODE || '';
@@ -300,6 +301,10 @@ async function api(req,res,url) {
   }
   const account = req.headers['x-baby-account'];
   const session = (fn, claim) => withSession(token,account,fn,claim);
+  if (!hosted && route==='/api/local-speaker') {
+    if (!token || !validId(account)) fail(401,'请先登录宝宝成长记');
+    return send(res,200,await localSpeaker(session,account,digest(token),method,body));
+  }
   if (route === '/api/logout' && method === 'POST') {
     if (token) await session(db => db.query('delete from baby_record.sessions where token_hash=$1',[digest(token)]));
     cookie(res,'');

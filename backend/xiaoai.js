@@ -68,7 +68,8 @@ export function grantHash(c) {
   return sha(Buffer.from(c.secret,'base64'),JSON.stringify(['speaker-v1',c.app_id,c.user_id,c.device_id,c.account_id,c.baby_id]));
 }
 
-export async function authorizeSpeaker(db,c,account,baby,enable) {
+export async function authorizeSpeaker(db,c,account,baby,enable,hours=1) {
+  if (![1,168].includes(hours)) deny();
   if (!c || account!==c.account_id || baby!==c.baby_id) deny();
   const found=await db.query('select id from baby_record.babies where id=$1',[baby]);
   if (!found.rowCount) deny();
@@ -77,7 +78,7 @@ export async function authorizeSpeaker(db,c,account,baby,enable) {
   await db.query('delete from baby_record.sessions where token_hash=$1 and account_id=$2',[key,account]);
   if (!enable) return {enabled:false};
   const {rows:[row]}=await db.query(`insert into baby_record.sessions(token_hash,account_id,expires_at)
-    values($1,$2,now()+interval '1 hour') returning expires_at as "expiresAt"`,[key,account]);
+    values($1,$2,now()+$3::int*interval '1 hour') returning expires_at as "expiresAt"`,[key,account,hours]);
   return {enabled:true,...row};
 }
 

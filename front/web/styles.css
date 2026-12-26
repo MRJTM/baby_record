@@ -692,7 +692,12 @@ button:disabled { opacity:.55; cursor:wait; }
 .birth-fields input[type=time] { appearance:none; line-height:47px; }
 .birth-fields input { padding-inline:8px; }
 .birth-label { display:block; font-size:12px; font-weight:400; color:var(--muted); margin-top:4px; }
-#open-library { width:100%; margin-bottom:10px; }
+#open-library,#open-speaker,#mi .button { width:100%; margin-bottom:10px; }
+#mi-qr { display:block; margin:12px auto 0; max-width:100%; height:auto; border-radius:14px; }
+#mi-target { font-weight:700; overflow-wrap:anywhere; }
+#mi-devices label { display:flex; align-items:center; gap:12px; background:#f3f8f6; padding:14px; margin-top:10px; border-radius:14px; overflow-wrap:anywhere; }
+#mi-devices input { width:20px; height:20px; flex:none; accent-color:var(--green); }
+.mi-info { padding:14px; background:#f8f6f0; font-size:14px; border-radius:15px; margin-top:6px; }
 #attach-image { color:var(--pink-deep); }
 #attach-image svg { width:23px; height:23px; }
 #chat-attachment { border-radius:12px; color:var(--pink-deep); background:var(--pink-faint); padding:8px 12px; margin-bottom:6px; font-size:14px; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
