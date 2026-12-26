@@ -13,7 +13,7 @@ const config = path.join(dir, '.env');
 if (!hosted && existsSync(config)) process.loadEnvFile(config);
 process.env.TZ = 'Asia/Shanghai';
 const { authenticate, withSession, withSpeakerGrant, babyData, claimImport, fail, digest } = await import('./database.js');
-const { trialConfig, verifiedCommand, grantHash, authorizeSpeaker, recordFeed } = await import('./xiaoai.js');
+const { trialConfig, verifiedCommand, grantHash, authorizeSpeaker, recordSpeakerEvent } = await import('./xiaoai.js');
 const { validId, validJPEG, imageRequest, attachLibrary, readLibrary, linkSources } = await import('./library.js');
 const { ask, reviewTurn } = await import('./agent.js');
 
@@ -274,7 +274,7 @@ export async function speakerRequest(method,url,headers,stream) {
   const command=verifiedCommand(headers,Buffer.concat(chunks),config);
   if (command.reply) return command.reply;
   return withSpeakerGrant(grantHash(config),config.account_id,
-    db=>recordFeed(db,config,command,normalizeRecord));
+    db=>recordSpeakerEvent(db,config,command,normalizeRecord));
 }
 
 const attempts = [];

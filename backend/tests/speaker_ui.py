@@ -68,10 +68,13 @@ with sync_playwright() as pw:
                    'time':day+'T14:42:05','record':{'id':'feed','source':'xiaoai',
                    'type':'feeding','feedingMethod':'bottle','note':'小爱音箱',
                    'startAt':day+'T14:42:01','endAt':day+'T14:42:01','amountMl':135}}
-            route.fulfill(json={'rows':[] if len(polls)==1 else [row]})
+            sleep = dict(row, id='asleep', recordId='night', record={
+                'id':'night','source':'xiaoai','type':'sleep','startAt':day+'T13:50:00','endAt':day+'T14:50:00'})
+            route.fulfill(json={'rows':[] if len(polls)==1 else [row,sleep,dict(sleep,id='awake')]})
         page.route('**/records/speaker?*',feed)
         page.locator('[data-view=records]:visible').first.click()
-        expect(page.locator('#records-timeline .record-card')).to_have_count(1)
+        expect(page.locator('#records-timeline .record-card')).to_have_count(2)
+        expect(page.locator('#records-timeline .record-row.sleep')).to_contain_text('13:50 入睡 · 14:50 醒来 · 小爱音箱')
         expect(page.locator('#records-timeline')).to_contain_text('135 毫升')
         assert len(polls)>=2
         page.goto(url.rstrip('/')+'/#speaker')

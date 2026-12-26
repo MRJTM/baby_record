@@ -106,7 +106,7 @@ function recordDisplay(record) {
       title: record.endAt ? (record.note || '睡觉') : '正在睡觉',
       value: durationText(duration, true),
       subtitle: record.endAt ? '睡眠时长' : '已经睡了',
-      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.source === 'agent' ? ' · 小漪记录' : ''}`,
+      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.source === 'agent' ? ' · 小漪记录' : record.source==='xiaoai' ? ' · 小爱音箱' : ''}`,
     };
   }
   if (record.type === 'diaper') {
@@ -448,7 +448,7 @@ function bindMiSpeaker() {
     if (active) {
       const clock=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
       info.textContent=(data.checked?'上次检查 '+clock(data.checked):'已绑定，正在检查音箱连接…')+
-        (data.last?' · 已记 '+data.last.at.slice(11,16)+' 瓶喂 '+data.last.amount+' 毫升':' · 等待新的瓶喂口令')+
+        (data.last?' · '+(data.last.summary||'已记 '+data.last.at.slice(11,16)+' 瓶喂 '+data.last.amount+' 毫升'):' · 等待新的喂奶或睡眠记录')+
         '。授权到 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。';
     } else {
       info.textContent=({
@@ -695,7 +695,8 @@ function startSpeakerUpdates() {
       if (!valid() || !ready() || existing!==state.records || day!==state.selectedDate || !Array.isArray(rows)) return;
       const speaker=r=>r.source==='xiaoai' && r.startAt.slice(0,10)===day;
       const before=existing.filter(speaker);
-      const latest=rows.map(row=>row.record);
+      // Going to sleep and waking up have separate receipts for one sleep.
+      const latest=[...new Map(rows.map(row=>[row.record.id,row.record])).values()];
       if (before.length===latest.length && latest.every(r=>before.some(old=>old.id===r.id && old.updatedAt===r.updatedAt))) return;
       state.records=existing.filter(r=>!speaker(r)).concat(latest).sort((a,b)=>a.startAt.localeCompare(b.startAt));
       for (const turn of state.turns) {

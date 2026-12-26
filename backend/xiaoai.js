@@ -56,7 +56,7 @@ export function milkAmount(query) {
   if (typeof query!=='string' || query.length>100) return null;
   const input=query.normalize('NFKC').trim().replace(/[\s，,]/g,'').replace(/[。！!]$/,'')
     .replace(/^(?:小爱同学)?(?:用|让|打开|请)?(?:宝宝成长记)?/,'');
-  const text=spokenNumbers(input);
+  const text=spokenNumbers(input.replace(/(喝|喂|吃)(奶粉|牛奶|母乳|奶)了/,'$1了$2').replace(/(?<!刚)刚(?=喝|吃|喂|给)/,'刚刚'));
   if (!/奶|乳|瓶喂/.test(text)) return null;
   const match=text.match(/^(?:请)?(?:帮我)?(?:记录一下|记录|记一下|记一笔)?(?:刚才|刚刚|现在)?(?:给)?(?:宝宝|孩子)?(?:刚才|刚刚)?(?:瓶喂了?|喂了?|喝了|喝(?=奶)|吃了)(?:宝宝)?(?:奶粉|牛奶|母乳|奶)?([1-9]\d{0,2})(?:毫升|ml)(?:的)?(?:奶粉|牛奶|母乳|奶)?$/i);
   return match && Number(match[1])<=500 ? Number(match[1]) : null;
@@ -87,23 +87,50 @@ function uuidFor(value) {
   return [hex.slice(0,8),hex.slice(8,12),'8'+hex.slice(13,16),'a'+hex.slice(17,20),hex.slice(20)].join('-');
 }
 
-// Check the receipt under the transaction lock. A retry cannot add a second feed even after the
-// user deletes the original record. Both writes commit before the TTS reply.
-export async function recordFeed(db,c,command,normalize) {
-  const {amount,at,requestId}=command;
-  const record=normalize({type:'feeding',source:'xiaoai',feedingMethod:'bottle',amountMl:amount,
-    startAt:at,note:'小爱音箱'});
+// Serialize retries and maintain a durable receipt even when a record is removed.
+export async function recordSpeakerEvent(db,c,command,normalize) {
+  const {amount,at,endAt,requestId,kind,minutes}=command;
   const scope=['speaker-v1',c.app_id,c.user_id,c.device_id];
   const turn=uuidFor([...scope,requestId]);
   const thread=uuidFor([...scope,at.slice(0,10)]);
-  const question='小爱音箱 · 瓶喂 '+amount+' 毫升';
-  const answer='已记录瓶喂 '+amount+' 毫升。';
-  // Serialize retries before reading the durable chat receipt.
-  await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[turn]);
+  const sleep=kind==='sleep'||kind==='wake';
+  const label=!sleep?'瓶喂 '+amount+' 毫升':kind==='wake'?'宝宝醒了':
+    endAt?'睡眠 '+minutes+' 分钟':'宝宝睡着了';
+  const question='小爱音箱 · '+label;
+  await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[sleep?'speaker-sleep:'+c.baby_id:turn]);
   const old=(await db.query('select record_id,question from baby_record.chat_turns where baby_id=$1 and id=$2',[c.baby_id,turn])).rows[0];
   if (old) return speak(old.record_id && old.question===question?'这条已经记过了。':'这条指令已处理，没有重复记录。');
-  await db.query('insert into baby_record.records(baby_id,id,data) values ($1,$2,$3)',[c.baby_id,record.id,record]);
+
+  let record,answer='已记录'+label+'。';
+  if (sleep) {
+    const {rows}=await db.query(`select data from baby_record.records
+      where baby_id=$1 and data->>'type'='sleep' and data->>'startAt'<$2
+        and (data->>'endAt' is null or data->>'endAt'>$3)
+      order by data->>'startAt' desc limit 2 for update`,
+      [c.baby_id,endAt || (kind==='wake'?at:'9999-12-31T23:59:59'),at]);
+    const ongoing=rows[0]?.data;
+    if (kind==='wake') {
+      if (rows.length!==1 || ongoing.endAt || ongoing.source!=='xiaoai' ||
+          Date.parse(at+'+08:00')-Date.parse(ongoing.startAt+'+08:00')>86400000) {
+        answer='没有匹配的音箱入睡记录，请在记录页核对。';
+      } else {
+        record=normalize({endAt:at},ongoing);
+        await db.query('update baby_record.records set data=$3 where baby_id=$1 and id=$2',[c.baby_id,record.id,record]);
+        answer='已结束睡眠，'+ongoing.startAt.slice(11,16)+' 入睡，'+at.slice(11,16)+' 醒来。';
+      }
+    } else if (rows.length) {
+      answer='与已有睡眠重叠，未重复记录，请在记录页核对。';
+    } else {
+      record=normalize({type:'sleep',source:'xiaoai',startAt:at,endAt,note:''});
+      answer=endAt?'已记录睡眠 '+minutes+' 分钟（'+at.slice(11,16)+'–'+endAt.slice(11,16)+'）。':'已记录 '+at.slice(11,16)+' 入睡。';
+    }
+  } else {
+    record=normalize({type:'feeding',source:'xiaoai',feedingMethod:'bottle',amountMl:amount,
+      startAt:at,note:'小爱音箱'});
+  }
+  if (record && kind!=='wake')
+    await db.query('insert into baby_record.records(baby_id,id,data) values ($1,$2,$3)',[c.baby_id,record.id,record]);
   await db.query(`insert into baby_record.chat_turns(baby_id,id,thread_id,question,answer,record_id)
-    values ($1,$2,$3,$4,$5,$6)`,[c.baby_id,turn,thread,question,answer,record.id]);
+    values ($1,$2,$3,$4,$5,$6)`,[c.baby_id,turn,thread,question,answer,record?.id??null]);
   return speak(answer);
 }

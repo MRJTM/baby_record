@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { authorizeSpeaker, grantHash, recordFeed } from '../xiaoai.js';
-import { parseFeed } from '../local-speaker.js';
+import { authorizeSpeaker, grantHash, recordSpeakerEvent } from '../xiaoai.js';
+import { parseSpeakerEvent } from '../local-speaker.js';
 
 // Run with npm test. The fixture lives entirely inside a rolled-back transaction.
 test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', async () => {
@@ -93,8 +93,8 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     await assert.rejects(authorizeSpeaker(db,scope,b.account,second,true,168),{status:403});
     await identify(a.token);
     await authorizeSpeaker(db,scope,a.account,second,true,168);
-    const command=parseFeed({time:Date.now(),query:'记录宝宝喝奶一百三十五毫升'},Date.now()-1000);
-    const submit=()=>recordFeed(db,scope,command,item=>({...item,id:randomUUID()}));
+    const command=parseSpeakerEvent({time:Date.now(),query:'记录宝宝喝奶一百三十五毫升'},Date.now()-1000);
+    const submit=()=>recordSpeakerEvent(db,scope,command,item=>({...item,id:randomUUID()}));
     await submit();
     await submit();
     const feeds=()=>rows("select baby_id,data->>'amountMl' as amount from baby_record.records");
@@ -105,6 +105,23 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     await rows('delete from baby_record.records where baby_id=$1',[second]);
     await submit();
     assert.deepEqual(await feeds(),[]);
+    const submitPhrase=(query,clock)=>{
+      const time=Date.parse('2026-12-26T'+clock+':00+08:00');
+      const event=parseSpeakerEvent({time,query},time-100,time);
+      return recordSpeakerEvent(db,scope,event,(item,existing)=>({...existing,...item,id:existing?.id??randomUUID()}));
+    };
+    for(let repeat=0;repeat<2;repeat++){
+      await submitPhrase('宝宝刚才睡了一小时','14:58');
+      await submitPhrase('宝宝刚刚喝奶了一百毫升','14:59');
+      await submitPhrase('宝宝睡着了','15:03');
+      await submitPhrase('宝宝刚刚睡着了','15:04');
+      await submitPhrase('宝宝醒了','15:22');
+    }
+    const events=await rows("select data from baby_record.records where baby_id=$1 order by data->>'startAt'",[second]);
+    assert.deepEqual(events.map(({data:d})=>[d.type,d.startAt.slice(11,16),d.endAt?.slice(11,16),d.amountMl]),[
+      ['sleep','13:58','14:58',undefined],['feeding','14:59',undefined,100],['sleep','15:03','15:22',undefined]
+    ]);
+    assert.equal((await rows('select id from baby_record.records where baby_id=$1',[first])).length,0);
     await authorizeSpeaker(db,scope,a.account,second,false);
     await identify(grantHash(scope));
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);

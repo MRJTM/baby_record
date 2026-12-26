@@ -1,18 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createBridge,parseFeed } from '../local-speaker.js';
+import { createBridge,parseSpeakerEvent } from '../local-speaker.js';
 import { recent,scan } from '../mi-cloud.js';
 
 test('只记录绑定之后的新瓶喂口令，使用北京时间',()=>{
   const time=Date.parse('2026-12-30T16:02:21Z');
-  const parse=(query,stamp=time)=>parseFeed({query,time:stamp},time-500,time+500);
+  const parse=(query,stamp=time)=>parseSpeakerEvent({query,time:stamp},time-500,time+500);
   const phrase='记录宝宝喝奶一百三十五毫升';
   assert.deepEqual(parse(phrase),{amount:135,at:'2026-12-31T00:02:21',requestId:String(time)});
   for (const q of ['宝宝喝奶120ml','记录宝宝喝奶130ml吗','记录宝宝喝奶130ml又喝了60ml','不要记录宝宝喝奶120ml']) assert.equal(parse(q),null);
   assert.equal(parse(phrase,time-500),null);
   assert.equal(parse(phrase,time+800),null);
-  assert.equal(parseFeed({query:phrase,time},time-100,time+300001),null);
+  assert.equal(parseSpeakerEvent({query:phrase,time},time-100,time+300001),null);
 });
 
 test('模拟小米登录回调和音箱列表，凭据限定在服务端，忽略其他设备',async t=>{
@@ -68,6 +68,19 @@ test('绑定锁定登录会话、账号、宝宝和勾选的音箱，重复轮�
   assert.equal(writes.length,1);
   assert.equal(writes[0][0],baby);
   assert.ok(ids.length>1 && ids.every(id=>id==='a'));
+  const now=Date.now();
+  rows=[{query:'宝宝刚刚喝奶了一百毫升',time:now},{query:'宝宝刚才睡了一小时',time:now-1}];
+  await tick();
+  await tick();
+  assert.equal(writes.length,3);
+  assert.equal(writes[1][2].type,'sleep');
+  assert.equal(Date.parse(writes[1][2].endAt+'+08:00')-Date.parse(writes[1][2].startAt+'+08:00'),3600000);
+  assert.equal(writes[2][2].amountMl,100);
+  assert.equal((await call('one','GET')).last.amount,100);
+  rows=[{query:'记录宝宝刚刚喝奶',time:Date.now()}];
+  await tick();
+  assert.match((await call('one','GET')).last.summary,/未识别/);
+  assert.equal(writes.length,3);
   await call('one','DELETE',first,'newSession');
   const count=ids.length;
   await tick();
@@ -126,4 +139,22 @@ test('新码替换旧码，延迟旧回调无效，获取设备失败可沿用�
   assert.equal(calls.length,2);
   await assert.rejects(login(b.id),{status:409});
   await bridge(session,account,'web','DELETE',{id:b.id});
+});
+
+test('自然陈述可记奶量、跨日睡眠时长及入睡和醒来，忽略问题、计划和否定',()=>{
+  const time=Date.parse('2026-12-26T14:59:00+08:00');
+  const parse=(query,t=time)=>parseSpeakerEvent({query,time:t},t-1,t);
+  for (const query of ['宝宝刚刚喝奶了一百毫升','宝宝刚喝了100ml奶','刚才给宝宝喂奶了100毫升','小爱同学，宝宝刚才喝奶100毫升。']) {
+    assert.equal(parse(query)?.amount,100,query);
+  }
+  const t=time-60000;
+  assert.deepEqual(parse('宝宝刚才睡了一小时',t),{
+    kind:'sleep',minutes:60,at:'2026-12-26T13:58:00',endAt:'2026-12-26T14:58:00',requestId:String(t)
+  });
+  assert.equal(parse('宝宝睡了一个半小时',Date.parse('2026-12-26T00:15:00+08:00')).at,'2026-12-25T22:45:00');
+  assert.equal(parse('记录宝宝睡了半个小时').minutes,30);
+  assert.equal(parse('宝宝睡了一小时二十分钟').minutes,80);
+  assert.equal(parse('宝宝刚刚睡着了').endAt,null);
+  assert.equal(parse('宝宝醒来了').kind,'wake');
+  for(const q of ['宝宝没睡着','宝宝睡了吗','宝宝刚才睡了一小时吗','宝宝喝奶了100毫升？','宝宝要睡一个小时','宝宝刚才没喝奶100毫升','宝宝睡了多久','我睡了一小时','宝宝睡了0分钟','宝宝睡了半天','宝宝睡了48小时','宝宝喝奶了100毫升又睡了一小时','宝宝睡了一个小时再喂奶','宝宝喝奶了100毫升够不够']) assert.equal(parse(q),null,q);
 });

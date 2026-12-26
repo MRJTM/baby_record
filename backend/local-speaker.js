@@ -1,17 +1,45 @@
+import { spokenNumbers } from './agent.js';
 import { calendar } from './harness.js';
-import { milkAmount, recordFeed, authorizeSpeaker, grantHash } from './xiaoai.js';
+import { milkAmount, recordSpeakerEvent, authorizeSpeaker, grantHash } from './xiaoai.js';
 import { randomUUID, randomBytes } from 'node:crypto';
 import * as mi from './mi-cloud.js';
 
 function fail(status,message) { throw Object.assign(new Error(message),{status}); }
-export function parseFeed({query,time},start,now=Date.now()) {
-  if (!Number.isSafeInteger(time) || time<=start || time>now || now-time>300000 ||
-      typeof query!=='string' || query.length>100 ||
-      !/^(?:小爱同学[，,\s]*)?(?:用)?(?:宝宝成长记[，,\s]*)?(?:请)?(?:帮我)?(?:记录|记一下|记一笔)/u.test(query.trim())) return null;
-  const amount=milkAmount(query);
-  if (!amount) return null;
+const recentPrefix=/^(?:刚刚|刚才|现在|刚)?(?:宝宝|孩子)(?:刚刚|刚才|现在|刚)?/;
+const intent=/^(?:用)?(?:宝宝成长记)?(?:请)?(?:帮我)?(?:记录一下|记录|记一下|记一笔)/;
+function atShanghai(time) {
   const date=calendar(new Date(time));
-  return {amount,at:date.today+'T'+date.time,requestId:String(time)};
+  return date.today+'T'+date.time;
+}
+function sleepMinutes(words) {
+  if (/^半个?小时$/.test(words)) return 30;
+  const duration=spokenNumbers(words.replace(/个(?=半?小时)/,'').replace(/半小时$/,'小时半'));
+  const m=duration.match(/^(?:(\d{1,2})小时)?(?:(\d{1,3})分钟|(?:又)?(半))?$/);
+  if (!m || (m[3] && !m[1]) || (m[1] && Number(m[2])>=60)) return null;
+  const mins=Number(m[1]||0)*60+Number(m[2]||0)+(m[3]?30:0);
+  return mins>0 && mins<=24*60?mins:null;
+}
+
+export function parseSpeakerEvent({query,time},start,now=Date.now()) {
+  if (!Number.isSafeInteger(time) || time<=start || time>now || now-time>300000 ||
+      typeof query!=='string' || query.length>100) return null;
+  const text=query.normalize('NFKC').replace(/[\s,，]/g,'').replace(/^小爱同学/,'').replace(/[。!]$/,'');
+  const explicit=intent.test(text);
+  const phrase=text.replace(intent,'');
+  // Allow complete, baby-specific statements without a command verb. Retain
+  // the stricter intent requirement for abbreviated or ambiguous phrases.
+  if (!explicit && !recentPrefix.test(phrase) && !/^(?:刚刚|刚才|刚)?给宝宝喂/.test(phrase)) return null;
+  const at=atShanghai(time),requestId=String(time);
+  const amount=milkAmount(phrase);
+  if (amount && (explicit || /了|刚才|刚刚|刚|现在/.test(phrase))) return {amount,at,requestId};
+  const action=phrase.replace(recentPrefix,'').replace(/^(?:刚刚|刚才|现在|刚)/,'');
+  if (/^(?:睡着了|入睡了|睡了|开始睡觉了?|开始睡眠|睡觉了)$/.test(action))
+    return {kind:'sleep',at,endAt:null,requestId};
+  if (/^(?:醒了|睡醒了|醒来了|结束睡眠)$/.test(action))
+    return {kind:'wake',at,requestId};
+  const match=action.match(/^(?:睡了|睡觉了|小睡了|睡眠(?:时长)?)(.+?)(?:了)?$/);
+  const minutes=match && sleepMinutes(match[1]);
+  return minutes?{kind:'sleep',at:atShanghai(time-minutes*60000),endAt:at,minutes,requestId}:null;
 }
 
 // One in-memory binding per application account. Setup belongs to the exact
@@ -39,22 +67,37 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
   }
   async function poll(link) {
     const {signal}=link.controller;
-    let failed=false;
+    let failed=false,writeFailed=false;
     for (const device of link.devices) {
       if (signal.aborted) return;
       try {
         const rows=await cloud.recent(link.auth,device,signal);
         for (const row of rows.sort((a,b)=>a.time-b.time)) {
           if (signal.aborted || Date.now()>=link.until) return;
-          const command=parseFeed(row,link.start);
-          if (!command || link.seen.has(command.requestId)) continue;
+          const eventKey=device.key+'|'+row.time;
+          if (link.seen.has(eventKey)) continue;
+          const command=parseSpeakerEvent(row,link.start);
+          if (!command) {
+            if (Number.isSafeInteger(row.time) && row.time>link.start && row.time<=Date.now() &&
+                Date.now()-row.time<=300000 && /^(?:小爱同学[，, ]*)?(?:请)?(?:帮我)?(?:记录|记一下|记一笔).*(?:奶|睡|醒|瓶喂)/.test(row.query)) {
+              link.last={at:atShanghai(row.time),summary:'未识别这次口令，请说明奶量、睡眠时长或入睡和醒来状态。'};
+              link.seen.set(eventKey,row.time);
+            }
+            continue;
+          }
           const scope={...link.scope,device_id:device.id};
-          await withGrant(grantHash(link.scope),link.account,async db=>{
-            if (signal.aborted || Date.now()>=link.until) fail(403,'授权失效');
-            return recordFeed(db,scope,command,normalize);
-          });
-          link.last={amount:command.amount,at:command.at};
-          link.seen.add(command.requestId);
+          try {
+            const result=await withGrant(grantHash(link.scope),link.account,async db=>{
+              if (signal.aborted || Date.now()>=link.until) fail(403,'授权失效');
+              return recordSpeakerEvent(db,scope,command,normalize);
+            });
+            link.last={amount:command.amount,at:command.at,summary:result.response.to_speak.text};
+            link.seen.set(eventKey,row.time);
+          } catch {
+            // Keep the event retryable. Preserve ordering for a sleep/wake pair.
+            writeFailed=true;
+            break;
+          }
         }
         link.checked=Date.now();
       } catch {
@@ -62,9 +105,10 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
       }
     }
     if (signal.aborted) return;
-    for (const id of link.seen) if (Number(id)<Date.now()-300000) link.seen.delete(id);
-    link.failures=failed?link.failures+1:0;
-    link.error=failed?'部分同步未确认，正在重试。持续失败请解除绑定后重新扫码。':null;
+    for (const [id,time] of link.seen) if (time<Date.now()-300000) link.seen.delete(id);
+    link.failures=failed||writeFailed?link.failures+1:0;
+    link.error=writeFailed?'已收到音箱口令，数据暂未保存，正在重试。':
+      failed?'暂时无法读取音箱，正在重试。持续失败请重新扫码。':null;
     link.next=setTimeout(()=>{link.task=poll(link);},Math.min(60000,interval*2**Math.min(4,link.failures)));
     link.next.unref();
   }
@@ -156,7 +200,7 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
         baby_id:baby,secret:randomBytes(32).toString('base64')};
       const grant=await session(db=>authorizeSpeaker(db,scope,account,baby,true,168));
       Object.assign(link,{state:'active',scope,devices:selected,until:+new Date(grant.expiresAt),
-        start:Date.now(),seen:new Set(),failures:0});
+        start:Date.now(),seen:new Map(),failures:0});
       expire(link,link.until-link.start);
       link.task=poll(link);
       return status(link,key);
