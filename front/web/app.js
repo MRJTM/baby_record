@@ -1177,34 +1177,51 @@ function releaseVoice() {
   catch { if (state.voice === voice) cancelVoice(voice.heard ? '' : '语音已中断，请重新按住说话'); }
 }
 
-function appendSpeech(draft, words) {
-  const separator = draft && !/[，。！？、,.!?]$/.test(draft) ? '，' : '';
-  return draft + separator + words;
+// Keep one composition range for this press. Interim results replace only
+// that range, never the words the user typed on either side of the caret.
+function speechRange(input) {
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  const before = input.value.slice(0,start);
+  const after = input.value.slice(end);
+  const join = start === end && !after && before && !/[，。！？、,.!?\s]$/.test(before);
+  return {start, end, separator:join ? '，' : '', capacity:input.maxLength - before.length - after.length};
+}
+
+function composeSpeech(input, range, words) {
+  const text = range.separator + words;
+  const replacement = text.slice(0,range.capacity);
+  input.setRangeText(replacement,range.start,range.end,'end');
+  range.end = range.start + replacement.length;
+  resizeChatInput(input);
+  if (range.end === input.value.length) input.scrollTop = input.scrollHeight;
+  return replacement.length === text.length;
 }
 
 function startVoice(pointerId, bounds, touch = false) {
   const previousId = state.voice?.recognition.pendingId;
   const retainedAudio = state.voice?.recognition.pendingAudio;
-  const previousDraft = state.voice?.initial;
+  const previousRange = state.voice?.range;
   if (state.voice?.phase === 'finishing') cancelVoice('',retainedAudio);
   if (state.voice || state.view !== 'agent' || document.hidden) return;
   const Recognition = window.voiceEngine ? window.voiceEngine() : window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
+  const initial = input.value;
+  const range = speechRange(input);
   input.blur();
   if (!Recognition) return showVoice('此浏览器暂不支持网页语音识别');
-  const initial = input.value.trimEnd();
-  if (initial.length >= input.maxLength) return toast('输入已满，请先发送或删减文字');
+  if (range.capacity <= range.separator.length) return toast('输入已满，请先发送或删减文字');
   try {
     const recognition = new Recognition();
-    const voice = {recognition, pointerId, bounds, touch, initial, phase:'starting', heard:false};
+    const voice = {recognition, pointerId, bounds, touch, range, phase:'starting', heard:false};
     state.voice = voice;
     if (previousId) {
       recognition.previousId = previousId;
       recognition.previousAudio = retainedAudio;
       recognition.completePrevious = text => {
-        if (state.voice !== voice || voice.heard || input.value.trimEnd() !== initial) return;
-        voice.initial = appendSpeech(previousDraft,text);
-        setChatInput(voice.initial);
+        if (state.voice !== voice || voice.heard || input.value !== initial) return;
+        if (!composeSpeech(input,previousRange,text)) return cancelVoice('已达到字数上限，请检查文字后发送');
+        voice.range = speechRange(input);
       };
     }
     showVoice();
@@ -1265,9 +1282,7 @@ function startVoice(pointerId, bounds, touch = false) {
       if (!transcript) return;
       voice.heard = true;
       voice.final = results.every(r => r.isFinal);
-      const text = appendSpeech(voice.initial,transcript);
-      setChatInput(text);
-      if (text.length > input.maxLength) return cancelVoice('已达到字数上限，请检查文字后发送');
+      if (!composeSpeech(input,voice.range,transcript)) return cancelVoice('已达到字数上限，请检查文字后发送');
       if (voice.ended && voice.final) cancelVoice();
     };
     recognition.onerror = event => {

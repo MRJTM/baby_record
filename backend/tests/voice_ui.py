@@ -193,6 +193,25 @@ with sync_playwright() as pw:
             row.querySelector('.message-content').getBoundingClientRect().right)""")
         assert nav() == baseline
         assert rich.locator(".reply-table").evaluate("e=>e.scrollWidth>e.clientWidth")
+        # Dictation composes at the caret or replaces the selected quantity.
+        entry.fill("宝宝喝了九十毫升")
+        entry.evaluate("e=>e.setSelectionRange(4,6)")
+        hold()
+        js('last.result("一百");last.result("一百二")')
+        expect(entry).to_have_value("宝宝喝了一百二毫升")
+        finish()
+        js('last.result("一百二十",true);last.onend()')
+        expect(entry).to_have_value("宝宝喝了一百二十毫升")
+        assert entry.evaluate("e=>e.selectionStart===8 && e.selectionEnd===8")
+        entry.evaluate("e=>e.setSelectionRange(2,2)")
+        hold()
+        finish()
+        js('last.result("刚才",true);last.onend()')
+        expect(entry).to_have_value("宝宝刚才喝了一百二十毫升")
+        expect(entry).not_to_be_focused()
+        assert sent == ["刚才，瓶喂95毫升"]
+        entry.fill("")
+        entry.blur()
         # Keep a queued final result after end, but isolate it from the next press.
         hold()
         finish()
