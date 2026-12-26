@@ -17,13 +17,13 @@ export const digest = text => createHash('sha256').update(text).digest('hex');
 export function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 
 // All context is transaction-local. A pooled connection cannot inherit the last family's identity.
-async function transaction(token, username, claim, fn, speakerGrant) {
+async function transaction(token, username, claim, fn) {
   const db = await pool.connect();
   try {
     await db.query('begin');
     await db.query(`select set_config('baby_record.token_hash',$1,true),
       set_config('baby_record.username',$2,true), set_config('baby_record.claim_hash',$3,true)`,
-      [speakerGrant ?? digest(token), username, claim ? digest(claim) : '']);
+      [digest(token), username, claim ? digest(claim) : '']);
     const value = await fn(db);
     await db.query('commit');
     return value;
@@ -73,24 +73,6 @@ export async function withSession(token, expectedAccount, fn, claim = '') {
     if (!user || (expectedAccount && expectedAccount !== user.id)) fail(401, '账号已切换或登录已过期，请刷新');
     return fn(db, user);
   });
-}
-
-export async function withSpeakerGrant(grant,account,fn) {
-  return transaction(null,'','',async db=>{
-    const {rowCount}=await db.query(`select token_hash from baby_record.sessions
-      where token_hash=$1 and account_id=$2 and expires_at>now()`,[grant,account]);
-    if (!rowCount) fail(403,'请先在宝宝成长记授权音箱');
-    return fn(db);
-  },grant);
-}
-
-// The worker can only see the relay queue for its own destination. No family
-// identity is installed in this transaction.
-export async function relayTransaction(access,fn) {
-  return transaction(null,'','',async db=>{
-    await db.query("select set_config('baby_record.relay',$1,true)",[access]);
-    return fn(db);
-  },'');
 }
 
 export async function claimImport(db) {

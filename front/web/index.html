@@ -19,7 +19,6 @@
 </head>
 <body>
   <svg class="svg-defs" aria-hidden="true">
-    <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="4"/><circle cx="12" cy="14" r="4"/><path d="M11 6h2"/></symbol>
     <symbol id="i-sprout" viewBox="0 0 24 24"><path d="M12 21v-9m0 4c-5 0-8-2.5-8-7 5 0 8 2.5 8 7Zm0-3c0-5 2.5-8 8-8 0 5-2.5 8-8 8Z"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3v-6a3 3 0 0 1-1-2.2V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v8Z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/></symbol>
     <symbol id="i-record" viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v16l-3-2-3 2-2-2-3 2-2-2-3 2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h6"/></symbol>
@@ -177,56 +176,14 @@
       <header class="dialog-header"><div><span class="section-kicker" id="account-name"></span><h2>我的宝宝</h2></div><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
       <div id="baby-list"></div>
       <button id="open-library" class="button secondary"><svg><use href="#i-album"/></svg>宝宝资料库</button>
-      <button id="open-speaker" class="button secondary" aria-label="配置小爱音箱" aria-describedby="mi-badge">
-        <svg aria-hidden="true"><use href="#i-speaker"/></svg>配置小爱音箱
-        <span id="mi-badge">检查中…</span><svg aria-hidden="true"><use href="#i-right"/></svg>
-      </button>
       <button id="edit-baby" class="button secondary">编辑当前资料</button>
       <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
-      <section id="speaker-trial" class="hidden">
-        <p class="image-hint">小爱音箱试用 · 授权后，音箱旁的人都可以为当前宝宝记录瓶喂。1 小时后自动关闭，退出账号不会提前关闭。</p>
-        <div class="sheet-actions">
-          <button class="text-button" id="speaker-on">授权 1 小时</button>
-          <button class="text-button" id="speaker-off">关闭音箱记录</button>
-        </div>
-        <p class="image-hint" role="status"></p>
-      </section>
       <button class="install-help" type="button" data-install>添加到主屏幕</button>
       <label id="speech-setting" class="hidden">语音输入
         <select id="speech-mode"><option value="device">本机中文识别</option><option value="system">浏览器识别</option></select>
       </label>
       <div class="sheet-actions"><button id="import-old" class="text-button">导入旧记录</button><button class="text-button" id="signout">退出登录</button></div>
       <p class="error" role="alert"></p>
-    </div>
-  </dialog>
-  <dialog class="record-dialog" id="mi" aria-labelledby="mi-title">
-    <div class="sheet">
-      <header class="dialog-header"><div><span class="section-kicker" id="mi-owner"></span><h2 id="mi-title">配置小爱音箱</h2></div><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
-      <div id="mi-pair">
-        <div class="mi-pair-heading">
-          <span class="mi-symbol"><svg aria-hidden="true"><use href="#i-speaker"/></svg></span>
-          <strong id="mi-pair-title" role="status" aria-atomic="true">正在确认配对状态…</strong>
-          <span id="mi-sync" class="hidden"></span>
-        </div>
-        <div id="mi-names" class="hidden"></div>
-        <p id="mi-target"></p>
-        <p id="mi-types" class="hidden"></p>
-      </div>
-      <p class="image-hint" id="mi-status"></p>
-      <p class="image-hint hidden" id="mi-expiry"></p>
-      <img id="mi-qr" class="hidden" alt="小米账号登录二维码" width="240" height="240">
-      <p class="image-hint hidden" id="mi-phone">在本机扫码时，可以先截屏，再打开米家「扫一扫」从相册选择二维码。确认后回到这里。也可以用另一台设备展示二维码。</p>
-      <div id="mi-devices"></div>
-      <p class="error" role="alert"></p>
-      <button class="button primary hidden" id="mi-action">登录小米账号</button>
-      <button class="button secondary hidden" id="mi-switch">切换音箱</button>
-      <button class="button secondary hidden" id="mi-stop">取消登录</button>
-      <div class="mi-info">
-        <strong>试着对小爱同学说</strong>
-        <p class="image-hint" id="mi-examples">记录宝宝喝奶一百二十毫升</p>
-        <p class="image-hint">开启后，家庭 Mac 每隔约 2 秒读取所选音箱最近的云端对话文字。<span id="mi-scope"></span>音箱旁的任何人都能记，请先征得家人同意。</p>
-        <p class="image-hint">家庭试用 · 使用非官方接口。Mac 需保持唤醒并联网。授权最长 7 天，退出成长记仍会同步。小米凭据只保留在 Mac 内存中，服务重启或登录失效后需重新扫码。</p>
-      </div>
     </div>
   </dialog>
   <dialog class="record-dialog" id="library" aria-labelledby="library-name">
@@ -332,7 +289,6 @@
               <div class="chat-actions"><button class="text-button" id="show-history"><svg><use href="#i-history"></use></svg>历史</button><button class="text-button" id="new-chat"><svg><use href="#i-plus"></use></svg>新对话</button></div>
             </header>
 
-            <button class="text-button hidden" id="voice-thread">小爱音箱有新对话 · 点击查看</button>
             <div class="messages" id="messages" aria-live="polite"></div>
 
             <div class="chat-bottom">

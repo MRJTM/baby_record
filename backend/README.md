@@ -46,11 +46,3 @@ python3 tests/device_voice.py "$samples"
 - `GET /api/health` 仅报告服务是否启动
 
 本地版仅供 Mac 调试。手机 PWA 使用 HTTPS 同源部署，无需签名。部署包、邀请码和密钥说明见 `../deploy/README.md`。公开推广前应增加分布式限流、账号恢复和正式的隐私告知。
-
-## 小爱音箱家庭试验
-
-仅用于[小米音箱自定义技能](https://developers.xiaoai.mi.com/documents/Home?type=%2Fapi%2Fdoc%2Frender_markdown%2FSkillAccess%2Fskill%2FCustomSkillsMain)的 HTTPS 1.0 私有调试。回调为站点同源 `POST /api/xiaoai`，无查询参数。只接收当前明确的瓶喂，例句「用宝宝成长记记录宝宝喝了一百二十毫升奶」「记录瓶喂 90 毫升」。意图需提供完整 query，奶量为数字槽位，接受 1 到 500 毫升作为试验输入范围。需实机核实当前机型、账号资质、证书和回调字段。未验证前不要提交技能上线。
-
-1. 通过官方控制台在测试环境创建音箱技能并核对签名规范、测试事件和实际授权范围。服务端私密配置为 `XIAOAI_HOST`（主机名）、`XIAOAI_APP_ID`、`XIAOAI_KEY_ID`、`XIAOAI_SECRET`（Base64）、`XIAOAI_USER_ID`、`XIAOAI_DEVICE_ID`（这两个来自平台已确认的测试身份，不能用 IP、局域网名称代替）、`XIAOAI_ACCOUNT_ID` 和 `XIAOAI_BABY_ID`（由家庭明确选择）。任一缺失则关闭。只验证带有请求体摘要的 HMAC 版本，原始请求字节不可重编码。若缺少设备标识或签名不符合规范，停止接入并核对平台协议，不要关闭验证。
-2. 在匹配的账号和宝宝下重新加载，点击宝宝头像，明确授权 1 小时。独立授权可提前关闭，网页登录状态不决定音箱授权状态。只在家人同意时打开，附近的人都能唤起技能。无需上传录音或轮询云端历史。
-3. 先使用独立测试宝宝。核对音箱播报、刷新后「记录」中小爱来源和奶量、今日统计、重复回调、撤销和关闭授权后的拒绝结果。请求 ID 以聊天回执长期去重。未做音箱查询和非瓶喂记录。

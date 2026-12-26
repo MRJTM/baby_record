@@ -106,7 +106,7 @@ function recordDisplay(record) {
       title: record.endAt ? (record.note || '睡觉') : '正在睡觉',
       value: durationText(duration, true),
       subtitle: record.endAt ? '睡眠时长' : '已经睡了',
-      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.source === 'agent' ? ' · 小漪记录' : record.source==='xiaoai' ? ' · 小爱音箱' : ''}`,
+      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.source === 'agent' ? ' · 小漪记录' : ''}`,
     };
   }
   if (record.type === 'diaper') {
@@ -343,8 +343,6 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
     if (!data.user) { state.inviteRequired = data.inviteRequired; authMode(false); gate('auth'); return; }
     state.user = data.user;
     state.babies = data.babies;
-    state.speakerBaby = data.speakerBaby;
-    state.voiceSync = data.voiceSync;
     state.model = data.model;
     if (data.current) activateBaby(data.current);
     else showProfile();
@@ -360,14 +358,11 @@ function activateBaby(baby) {
     selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
-  $('#voice-thread').classList.add('hidden');
   $('#chat-input').value = '';
   $('#chat-input').style.height = 'auto';
   $('#record-form').reset();
   $('#account').close();
   $('#account-name').textContent = state.user.username;
-  $('#speaker-trial').classList.toggle('hidden',!state.speakerBaby || state.speakerBaby!==baby.id);
-  $('#speaker-trial [role=status]').textContent='';
   $('#baby-list').innerHTML = state.babies.map(item => `<button data-baby="${item.id}" class="${item.id === baby.id ? 'active' : ''}">
     <span class="baby-icon">${avatarMarkup(item.profile.avatar,item.profile.name)}</span><span>${escapeHtml(item.profile.name)}<span class="birth-label">${escapeHtml([item.profile.birthDate,item.profile.birthTime].filter(Boolean).join(' '))} 出生</span></span><small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
   for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.innerHTML = avatarMarkup(baby.profile.avatar,baby.profile.name);
@@ -411,214 +406,7 @@ function bindForm(id, callback) {
 }
 const accountsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('baby-record-account') : null;
 if (accountsChannel) accountsChannel.onmessage = () => location.reload();
-function bindMiSpeaker() {
-  const open=$('#open-speaker'),dialog=$('#mi'),qr=$('#mi-qr'),devices=$('#mi-devices');
-  const action=$('#mi-action'),stop=$('#mi-stop'),error=$('#mi .error'),info=$('#mi-status');
-  const change=$('#mi-switch'),badge=$('#mi-badge'),pair=$('#mi-pair'),title=$('#mi-pair-title');
-  const sync=$('#mi-sync'),names=$('#mi-names'),expiry=$('#mi-expiry');
-  const path='/local-speaker';
-  let current,timer,countdown,version=0,pending,noticeTimer,bindingId;
-  // Share the in-flight account lookup with the sheet, never cache its QR or result.
-  function readStatus() {
-    const owner=state.user.id;
-    if (pending?.owner===owner) return pending.promise;
-    const promise=request(path).finally(()=>{if (pending?.promise===promise) pending=null;});
-    pending={owner,promise};
-    return promise;
-  }
-  function badgeState(stage) {
-    badge.dataset.state=stage;
-    badge.textContent=({loading:'检查中…',idle:'未配对',active:'已配对',unknown:'待确认',failed:'未配对'})[stage]||'配对中';
-  }
-  function showPair(data,success=false) {
-    const active=data.state==='active';
-    const baby=state.babies.find(b=>b.id===(data.baby||state.babyId));
-    const heading=({loading:'正在确认配对状态…',unknown:'暂时无法确认配对',active:'已配对',idle:'未配对',
-      failed:'配对未完成',choose:'已登录，待选音箱',scan:'等待扫码',other:'其他窗口正在配对'})[data.state]||'配对中…';
-    badgeState(data.state);
-    pair.dataset.state=data.state;
-    $('.mi-symbol use',pair).setAttribute('href',active?'#i-check':'#i-speaker');
-    const label=success?'配对成功':heading;
-    if (title.textContent!==label) title.textContent=label;
-    clearTimeout(noticeTimer);
-    if (success) {
-      dialog.scrollTop=0;
-      noticeTimer=setTimeout(()=>{title.textContent='已配对';},4000);
-    }
-    names.classList.toggle('hidden',!active);
-    names.textContent=active?data.devices.map(d=>d.name+(d.hardware && d.hardware!==d.name?' · '+d.hardware:'')).join('\n'):'';
-    const target=$('#mi-target');
-    target.classList.toggle('hidden',['unknown','loading','other'].includes(data.state));
-    target.textContent='记录到「'+(baby?.profile.name||'档案已变更')+'」'+
-      (active && data.baby!==state.babyId?'，当前查看的是「'+state.profile.name+'」':'');
-    sync.classList.toggle('hidden',!active);
-    const stale=data.checked && Date.now()-data.checked>90000;
-    sync.dataset.warn=String(!!(data.error||stale));
-    sync.textContent=data.error?'同步重试中':stale?'同步延迟':data.checked?'连接正常':'正在连接';
-    $('#mi-types').classList.toggle('hidden',!active);
-    $('#mi-types').textContent=data.voiceChat?'已接入小漪 · 语音原话和回复保存在对话里':data.supportsSleep?'可记录瓶喂和睡眠':'当前仅支持瓶喂，请先说「记录」。睡眠记录尚未启用。';
-    expiry.classList.toggle('hidden',!active);
-    expiry.textContent=active?'授权至 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。':'';
-    change.classList.toggle('hidden',!active);
-    stop.dataset.paired=String(active);
-  }
-  function render(data) {
-    clearInterval(countdown);
-    const previous=current;
-    current=data;
-    const active=data.state==='active',scan=data.state==='scan',choose=data.state==='choose';
-    showPair(data,active && data.id===bindingId);
-    if (data.state!=='loading') bindingId=null;
-    $('#mi-examples').textContent=data.voiceChat?'宝宝刚才睡了一个小时\n不对，是半小时\n宝宝刚喝了 120 毫升奶\n记录一下换尿布':data.supportsSleep?'宝宝刚刚喝奶了一百毫升\n宝宝刚才睡了一小时\n宝宝睡着了 · 宝宝醒了':'记录宝宝喝奶一百二十毫升';
-    $('#mi-scope').textContent=data.voiceChat?'宝宝吃睡、换尿布等相关口述及紧接着的改口会存入小漪对话，并将原话和近期相关记录发给 DeepSeek 判断。改口请在 5 分钟内说，其他对话会先在本机过滤。':data.supportsSleep?'明确的宝宝瓶喂和睡眠陈述会自动记账。':'当前仅支持以「记录」开头、带奶量的瓶喂口令。';
-    error.textContent=data.error||'';
-    stop.classList.toggle('hidden',!data.id);
-    stop.textContent=active?'解除绑定':'取消登录';
-    action.classList.toggle('hidden',!['idle','choose','active','failed','scan','retryList'].includes(data.state));
-    action.textContent=({active:'查看宝宝记录',choose:data.voiceChat?'开启小漪语音记录':'开启自动同步',scan:'刷新二维码',
-      failed:'重新扫码',retryList:'重新获取音箱'})[data.state]||'登录小米账号';
-    if (previous?.id!==data.id) qr.removeAttribute('src');
-    qr.classList.toggle('hidden',!scan || (!data.image && !qr.hasAttribute('src')));
-    $('#mi-phone').classList.toggle('hidden',!scan || !matchMedia('(max-width:700px)').matches);
-    if (data.image && scan && qr.getAttribute('src')!==data.image) qr.src=data.image;
-    if (!scan) qr.removeAttribute('src');
-    devices.replaceChildren();
-    if (choose) for (const d of data.devices) {
-      const label=document.createElement('label');
-      const box=document.createElement('input');
-      box.type='checkbox';
-      box.value=d.key;
-      label.append(box);
-      label.append(document.createTextNode(d.name+(d.hardware===d.name?'':' · '+d.hardware)));
-      devices.append(label);
-    }
-    if (active) {
-      const clock=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
-      info.textContent=(data.checked?'上次检查 '+clock(data.checked):'正在检查音箱连接…')+
-        (data.last?'\n'+data.last.at.slice(11,16)+' · '+(data.last.summary||'已记瓶喂 '+data.last.amount+' 毫升'):' · 暂无新记录');
-    } else {
-      info.textContent=({
-        loading:'正在连接家庭 Mac…',
-        idle:previous?.state==='scan'?'二维码已过期，点击下方按钮重新登录。':'请登录音箱所属的小米账号，再选择要同步的设备。先在「我的宝宝」里切换要接收记录的宝宝。',
-        other:'同一账号正在其他窗口配置，请先在原窗口完成或取消。',
-        starting:'正在获取登录二维码…',
-        scan:'用手机米家 App 扫码并确认登录。请勿转发二维码。',
-        authorizing:'已收到手机确认，正在获取音箱权限…',
-        listing:'小米账号已登录，正在获取音箱列表…',
-        retryList:'小米账号已登录，可直接重试获取音箱。',
-        choose:data.voiceChat?'请选择音箱。开启后，宝宝相关口述和改口会保存到小漪对话，原话与近期记录将交给 DeepSeek 分析。':'已登录小米账号。请勾选允许读取对话的音箱，可多选。',
-        failed:'登录没有完成。'
-      })[data.state];
-    }
-    if (scan && data.until) {
-      const prompt=info.textContent;
-      const tick=()=>{
-        const left=Math.ceil((data.until-Date.now())/1000);
-        info.textContent=left>0?prompt+' 剩余 '+left+' 秒。':'二维码已过期，请刷新。';
-        if (left<=0) {qr.classList.add('hidden');clearInterval(countdown);}
-      };
-      countdown=setInterval(tick,1000);
-      tick();
-    }
-    if (scan || active || ['starting','authorizing','listing'].includes(data.state))
-      timer=setTimeout(()=>refresh(),active?6000:1200);
-  }
-  async function refresh(operation) {
-    clearTimeout(timer);
-    const seq=++version;
-    if (operation || current.state==='loading') action.disabled=stop.disabled=change.disabled=true;
-    if (operation) {pending=null;error.textContent='';}
-    try {
-      const data=await (operation?operation():readStatus());
-      if (seq===version && dialog.open) render(data);
-    } catch(e) {
-      if (seq!==version || !dialog.open) return;
-      clearInterval(countdown);
-      showPair({state:'unknown'});
-      action.classList.add('hidden');
-      stop.classList.add('hidden');
-      error.textContent=e.message;
-      info.textContent='未能确认最新状态，正在重试…';
-      timer=setTimeout(()=>refresh(),4500);
-    } finally {
-      if (seq===version) action.disabled=stop.disabled=change.disabled=false;
-    }
-  }
-  open.onclick=()=>{
-    $('#account').close();
-    $('#mi-owner').textContent=state.user.username;
-    render({state:'loading'});
-    dialog.showModal();
-    dialog.scrollTop=0;
-    refresh();
-  };
-  document.addEventListener('visibilitychange',()=>{
-    if (dialog.open && !document.hidden && !action.disabled && ['scan','starting','listing','authorizing'].includes(current?.state)) refresh();
-  });
-  dialog.addEventListener('close',()=>{
-    version++;
-    pending=null;
-    clearTimeout(noticeTimer);
-    clearInterval(countdown);
-    clearTimeout(timer);
-    qr.removeAttribute('src');
-    devices.replaceChildren();
-    if (current?.id && current.id!==bindingId && ['scan','choose','failed','authorizing','listing','retryList'].includes(current.state) && !stop.disabled)
-      write(path,{id:current.id},'DELETE').catch(()=>{});
-    current=null;
-  });
-  change.onclick=()=>{
-    if (current?.state!=='active') return;
-    const {id,baby}=current;
-    const target=state.babies.find(b=>b.id===baby);
-    if (!target) {error.textContent='宝宝档案有变化，请刷新页面。';return;}
-    if (!confirm('切换音箱需要先解除当前配对，再用米家重新扫码选择音箱。\n\n已有记录会保留，新音箱仍记录到「'+target.profile.name+'」。继续切换吗？')) return;
-    info.textContent='正在解除原配对并获取新二维码…';
-    refresh(async()=>{
-      const result=await write(path,{id},'DELETE');
-      if (result.state!=='idle') throw new Error('原配对尚未解除，请稍后再试。');
-      if (!dialog.open || current?.id!==id) return result;
-      render(result);
-      info.textContent='原音箱已解除配对，正在获取新二维码…';
-      return write(path,{baby,action:'login'});
-    });
-  };
-  stop.onclick=()=>{
-    if (current.state==='active' && !confirm('停止同步并清除本机小米登录？已保存的记录会保留。')) return;
-    refresh(()=>write(path,{id:current.id},'DELETE'));
-  };
-  action.onclick=()=>{
-    const {state:stage,id,baby}=current;
-    if (stage==='retryList') return refresh(()=>write(path,{id,baby,action:'retryList'}));
-    if (stage==='active') {
-      dialog.close();
-      location.hash='records';
-      return loadData(baby);
-    }
-    if (stage==='choose') {
-      const keys=$$('input:checked',devices).map(el=>el.value);
-      if (!keys.length) {error.textContent='请至少选择一台音箱';return;}
-      bindingId=id;
-      info.textContent='正在配对，请稍候…';
-      return refresh(()=>write(path,{id,baby,action:'bind',devices:keys,voiceChat:current.voiceChat===true}));
-    }
-    clearInterval(countdown);
-    qr.classList.add('hidden');
-    qr.removeAttribute('src');
-    info.textContent='正在获取登录二维码…';
-    refresh(()=>write(path,{id,baby:baby||state.babyId,action:'login'}));
-  };
-  return async()=>{
-    const owner=state.user.id,seq=version;
-    badgeState('loading');
-    const stage=await readStatus().then(data=>data.state,()=>'unknown');
-    if (owner===state.user?.id && version===seq && $('#account').open) badgeState(stage);
-  };
-}
-
-
 function bindAccount() {
-  const checkPairing=bindMiSpeaker();
   bindAvatar();
   $$('[data-install]').forEach(button => button.onclick = () => $('#install').showModal());
   $('#retry').onclick = () => loadData();
@@ -662,27 +450,12 @@ function bindAccount() {
   $('#edit-baby').onclick = () => showProfile(true);
   $('#add-baby').onclick = () => showProfile(false);
   $('#signout').onclick = signout;
-  for (const enabled of [true,false]) {
-    $(enabled?'#speaker-on':'#speaker-off').onclick=async()=>{
-      if (state.babyId!==state.speakerBaby || state.saving) return;
-      if (enabled && !confirm('允许已配置的小爱音箱在接下来 1 小时给「'+state.profile.name+'」记录瓶喂？')) return;
-      const status=$('#speaker-trial [role=status]');
-      try {
-        state.saving=true;
-        status.textContent='正在同步…';
-        const result=await write(babyPath()+'/xiaoai',{},enabled?'POST':'DELETE');
-        status.textContent=result.enabled?'已授权至 '+formatTime(result.expiresAt)+'，刷新页面可查看新记录。':'已关闭音箱记录。';
-      } catch(e) { status.textContent=e.message; }
-      finally { state.saving=false; }
-    };
-  }
   $$('[data-close]').forEach(el => el.onclick=() => el.closest('dialog').close());
   $$('[data-account]').forEach(el => el.onclick=() => {
     if (state.sending || state.saving) return toast('正在保存，请稍候');
     cancelVoice();
     $('#account .error').textContent = '';
     $('#account').showModal();
-    checkPairing();
   });
   $('#baby-list').onclick = async event => {
     const id = event.target.closest('[data-baby]')?.dataset.baby;
@@ -751,78 +524,8 @@ const VIEW_COPY = {
   analytics: ['数据分析', '从连续记录里看见宝宝的节奏'],
 };
 
-// On opening Records and on foreground, fetch just this baby's XiaoAI entries.
-// Do not refresh the page or overwrite edits, chat drafts or another baby's data.
-let feedTimer,feedVersion=0;
-function startSpeakerUpdates() {
-  clearTimeout(feedTimer);
-  const version=++feedVersion;
-  if (document.hidden || !['records','agent'].includes(state.view) || !state.babyId) return;
-  const chat=state.view==='agent';
-  if (chat && !state.voiceSync) return;
-  const baby=state.babyId,account=state.user.id;
-  const valid=()=>version===feedVersion && baby===state.babyId && account===state.user?.id && state.view===(chat?'agent':'records');
-  const ready=()=>!state.saving && !state.sending && !$('dialog[open]') && document.documentElement.classList.contains('in-app');
-  const fastUntil=Date.now()+60000;
-  async function update() {
-    if (!valid()) return;
-    const day=chat?dayKey():state.selectedDate;
-    const existing=state.records;
-    try {
-      if (!ready()) return;
-      const {rows,turns=[]}=await request(babyPath()+'/records/speaker?day='+encodeURIComponent(day));
-      if (!valid() || !ready() || existing!==state.records || day!==(chat?dayKey():state.selectedDate) || !Array.isArray(rows)) return;
-      const speaker=r=>r.source==='xiaoai' && r.startAt.slice(0,10)===day;
-      const before=existing.filter(speaker);
-      // Going to sleep and waking up have separate receipts for one sleep.
-      const latest=[...new Map([...rows,...turns].filter(row=>row.record).map(row=>[row.record.id,row.record])).values()];
-      const incoming=turns.filter(turn=>!state.turns.some(t=>t.id===turn.id));
-      const changed=latest.some(r=>!existing.some(old=>old.id===r.id && old.updatedAt===r.updatedAt));
-      if (!incoming.length && !changed && before.length===latest.filter(speaker).length) return;
-      state.records=existing.filter(r=>!speaker(r) && !latest.some(item=>item.id===r.id)).concat(latest)
-        .sort((a,b)=>a.startAt.localeCompare(b.startAt));
-      for (const turn of state.turns) {
-        if (before.some(old=>old.id===turn.recordId) && !latest.some(r=>r.id===turn.recordId)) {
-          turn.recordId=null;
-          turn.recordIds=[];
-        }
-      }
-      for (const {record,...turn} of [...rows,...turns]) {
-        if (!turn.id) continue;
-        const old=state.turns.find(t=>t.id===turn.id);
-        if (!old) state.turns.push(turn);
-        else if (turn.recordId==='recovered-'+turn.id && !old.recordId)
-          Object.assign(old,turn,{recordIds:[turn.recordId],draft:null});
-      }
-      state.turns.sort((a,b)=>new Date(a.time)-new Date(b.time));
-      if (!chat) renderRecords();
-      renderHomeRail();
-      renderThreads();
-      const newest=incoming.at(-1);
-      if (newest && state.thread!==newest.threadId) {
-        const button=$('#voice-thread');
-        button.classList.remove('hidden');
-        button.dataset.target=newest.threadId;
-        // Do not replace an existing conversation, recording, image or draft.
-        if (chat && !state.turns.some(t=>t.threadId===state.thread) && !state.voice && !state.retryTurn &&
-            !state.imageId && !$('#chat-input').value) selectThread(newest.threadId);
-      }
-      if (turns.some(t=>t.threadId===state.thread)) showThreadMessages(state.thread);
-      if (!chat && changed) toast('小爱音箱记录已同步');
-    } catch { /* A temporary network error must not clear the timeline. */ }
-    finally { if (valid()) feedTimer=setTimeout(update,Date.now()<fastUntil?2000:chat && !state.turns.some(t=>isVoice(t.id))?20000:6000); }
-  }
-  update();
-}
-document.addEventListener('visibilitychange',startSpeakerUpdates);
-
 function switchView(view) {
-  if (view==='speaker' && state.babyId) {
-    switchView('records');
-    if (!$('#mi').open) $('#open-speaker').click();
-    return;
-  }
-  if (!VIEW_COPY[view]) return;
+  if (!Object.hasOwn(VIEW_COPY,view)) view = 'agent';
   state.view = view;
   document.body.classList.toggle('chat-open', view === 'agent');
   if (view !== 'agent') { cancelVoice(); $('#chat-input').blur(); }
@@ -833,7 +536,6 @@ function switchView(view) {
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
   if (view === 'analytics') renderAnalytics();
   if (view === 'records') renderRecords();
-  startSpeakerUpdates();
 }
 
 /* ================= Agent 对话 ================= */
@@ -983,7 +685,7 @@ function renderMessages() {
         ${parsed}
         ${library.cards(message.turnId)}
         ${message.draft && message.turnId && !records.length ? `<button class="ask-again" data-recover-turn="${escapeHtml(message.turnId)}">核对补记</button>` : ''}
-        <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : message.speaker?'小爱音箱 · ':''}${message.time ? formatTime(message.time) : ''}</div>
+        <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
     container.appendChild(wrapper);
   }
@@ -1001,16 +703,10 @@ function pushMessage(role, content, extra = {}) {
   renderMessages();
 }
 
-function isVoice(id) { return /^a10a1...-....-8/.test(id); }
-$('#voice-thread').onclick=()=>{
-  if (state.voice || state.sending || state.imageId || $('#chat-input').value || state.retryTurn)
-    return toast('请先完成当前输入，再打开音箱对话');
-  selectThread($('#voice-thread').dataset.target);
-};
 function renderThreads() {
   const threads = new Map();
   for (const turn of state.turns) {
-    const title = threads.get(turn.threadId)?.title || (isVoice(turn.id)?'小爱音箱 · ':'')+turn.question;
+    const title = threads.get(turn.threadId)?.title || turn.question;
     threads.delete(turn.threadId);
     threads.set(turn.threadId,{title,time:turn.time});
   }
@@ -1026,19 +722,16 @@ function selectThread(id) {
   library.attach(null);
   state.retryTurn = null;
   setChatInput('');
-  showThreadMessages(id);
-  renderThreads();
-}
-function showThreadMessages(id) {
-  if ($('#voice-thread').dataset.target===id) $('#voice-thread').classList.add('hidden');
-  const turns=state.turns.filter(turn=>turn.threadId===id);
-  const last=new Map(turns.filter(t=>isVoice(t.id)&&t.recordId).map(t=>[t.recordId,t.id]));
+  const turns = state.turns.filter(turn => turn.threadId === id);
+  // Several messages can refer to the same edited event. Show its card once.
+  const last = new Map(turns.filter(turn => turn.recordId).map(turn => [turn.recordId,turn.id]));
   state.messages = turns.flatMap(turn => [
-    {role:'user',content:turn.question,time:turn.time,speaker:isVoice(turn.id)},
-    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,recordIds:last.has(turn.recordId) && last.get(turn.recordId)!==turn.id ? [] : turn.recordIds || (turn.recordId ? [turn.recordId] : [])},
+    {role:'user',content:turn.question,time:turn.time},
+    {role:'assistant',turnId:turn.id,content:turn.reply,time:turn.time,draft:turn.draft,recordIds:turn.recordIds || (turn.recordId && last.get(turn.recordId) === turn.id ? [turn.recordId] : [])},
   ]);
   if (!state.messages.length) resetChat();
   else renderMessages();
+  renderThreads();
 }
 
 async function sendMessage(raw) {

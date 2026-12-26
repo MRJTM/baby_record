@@ -6,7 +6,6 @@
     "bom1"
   ],
   "functions": {
-    "api/xiaoai.js": { "includeFiles": "backend/supabase-ca.crt" },
     "api/handler.js": {
       "maxDuration": 60,
       "includeFiles": "backend/supabase-ca.crt"
