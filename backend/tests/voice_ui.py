@@ -128,7 +128,7 @@ with sync_playwright() as pw:
         hold()
         finish()
         expect(page.locator("#voice-status")).to_contain_text("转成文字")
-        page.locator(".composer-button.send").tap()
+        expect(page.locator(".composer-button.send")).to_be_disabled()
         assert not sent
         js('last.onaudioend();last.result("瓶喂95毫升",true);last.onend()')
         phase("idle")
@@ -151,6 +151,8 @@ with sync_playwright() as pw:
             phase("listening")
             finger("touchMove", [{"x":x+6, "y":y}])
             phase("listening")
+            finger("touchMove", [{"x":x+23, "y":y+5}])
+            phase("listening")
             finger("touchEnd", [])
             phase("finishing")
             assert js("last.stopped && !last.aborts")
@@ -165,7 +167,12 @@ with sync_playwright() as pw:
         assert js("last.interimResults && last.aborts===0")
         assert nav() == baseline
         finish()
+        # A tap during final decoding must never send an interim number.
+        expect(page.locator(".composer-button.send")).to_be_disabled()
+        js("document.querySelector('#chat-form').requestSubmit()")
+        assert not sent
         js('last.result("瓶喂95毫升",true);last.onend()')
+        expect(page.locator(".composer-button.send")).to_be_enabled()
         phase("idle")
         js('last.result("不能覆盖");last.onend()')
         expect(entry).to_have_value("刚才，瓶喂95毫升")
@@ -212,6 +219,22 @@ with sync_playwright() as pw:
         assert js("last.aborts===1")
         js('last.result("不能写入后台",true);last.onend()')
         expect(entry).to_have_value("")
+        # Safari may send only touchend or touchcancel for a captured finger.
+        for terminal in ("touchend", "touchcancel"):
+            mic.dispatch_event("pointerdown", {"pointerId": 456, "pointerType": "touch", "button": 0, "isPrimary": True})
+            js("last.onaudiostart()")
+            phase("listening")
+            js("type=>window.dispatchEvent(Object.assign(new Event(type), {touches:[]}))",terminal)
+            if terminal=="touchend":
+                phase("finishing")
+                assert js("last.stopped")
+                js('last.result("松手结束",true);last.onend()')
+                expect(entry).to_have_value("松手结束")
+                entry.fill("")
+                entry.blur()
+            else:
+                aborted()
+            phase("idle")
         # A stuck stop must fall back to abort even if no end event ever arrives.
         hold()
         finish()

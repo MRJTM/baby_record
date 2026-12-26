@@ -14,7 +14,8 @@ with sync_playwright() as pw:
         page = br.new_page(viewport={"width":430,"height":932}, is_mobile=True, has_touch=True,
                            locale="zh-CN", service_workers="block")
         page.set_default_timeout(12000)
-        errors, writes = [], []
+        errors, writes, models = [], [], []
+        page.on("request", lambda r: models.append(r.url) if r.url.endswith(".bin") else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: print(m.type, m.text[:180]) if m.type=="error" else None)
         page.on("request", lambda r: writes.append(r.method) if r.method != "GET" else None)
@@ -56,6 +57,12 @@ with sync_playwright() as pw:
           window.wavs=await Promise.all(files.map(f=>ctx.decodeAudioData(Uint8Array.from(atob(f),c=>c.charCodeAt(0)).buffer)));
         }""",audio)
 
+        # Opening chat should prepare the model without opening the microphone.
+        for _ in range(50):
+            if models: break
+            page.wait_for_timeout(100)
+        assert len(models)==1 and page.evaluate("tracks.length===0"), (models, errors)
+
         def press(i):
             page.evaluate("i=>{window.which=i}",i)
             box = mic.bounding_box()
@@ -65,6 +72,7 @@ with sync_playwright() as pw:
         def stopped():
             assert page.evaluate("tracks.every(t=>t.readyState==='ended')"), "mic still open"
             expect(entry).not_to_be_focused()
+            assert page.evaluate("document.querySelector('#voice-button').getAttribute('aria-pressed')==='false'")
 
         print(browser.name, "starting",flush=True)
         for i in range(3):
@@ -83,6 +91,7 @@ with sync_playwright() as pw:
             result = entry.input_value()
             print(browser.name,i+1,result,page.locator("#voice-status").text_content(),flush=True)
             assert result==("，".join(samples[:2]) if i==1 else samples[i]), (result, errors)
+        assert len(models)==1, models
         # Start another phrase immediately, without waiting for the first end event.
         entry.fill("")
         entry.blur()
@@ -110,12 +119,23 @@ with sync_playwright() as pw:
             press(0)
             expect(mic).to_have_attribute("data-phase","listening",timeout=1500)
             if scenario == "worklet":
+                page.evaluate("""()=>{
+                  window.resultsAfterRelease=[];
+                  const engine=state.voice.recognition;
+                  const apply=engine.onresult;
+                  engine.onresult=event=>{
+                    if(engine.stopped) resultsAfterRelease.push(event.results[0].isFinal);
+                    apply(event);
+                  };
+                }""")
                 expect(page.locator("#voice-status")).to_contain_text("松手后转成文字")
             page.wait_for_timeout(round(page.evaluate("wavs[0].duration")*1000+50))
             page.mouse.up()
             stopped()
             expect(mic).to_have_attribute("data-phase","idle")
             expect(entry).to_have_value(samples[0])
+            if scenario == "worklet":
+                assert page.evaluate("resultsAfterRelease")==[True]
             print(browser.name, scenario, "blocked, transcript recovered", flush=True)
         # The recorder emits its last chunk asynchronously, even after tracks stop.
         entry.fill("")

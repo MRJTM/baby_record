@@ -12,7 +12,10 @@
   const modeKey = 'baby_record_voice_mode';
   select.value = !nativeAvailable ? 'device' : localStorage.getItem(modeKey) || (ios ? 'device' : 'system');
   if (available && nativeAvailable) document.querySelector('#speech-setting').classList.remove('hidden');
-  select.onchange = () => localStorage.setItem(modeKey,select.value);
+  select.onchange = () => {
+    localStorage.setItem(modeKey,select.value);
+    window.prepareVoice();
+  };
   let decoder, loadTimer, ready = false, active, nextId = 0;
 
   function resetDecoder() {
@@ -50,6 +53,14 @@
     };
   }
 
+  // Prepare only public decoder assets. Never open a stream or an audio
+  // context before the press. A failed warm-up is retried on demand.
+  window.prepareVoice = () => {
+    if (!available || select.value !== 'device' || document.hidden ||
+        !navigator.onLine || navigator.connection?.saveData) return;
+    try { prepare(); } catch { resetDecoder(); }
+  };
+
   const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
 
   class DeviceSpeech {
@@ -74,8 +85,12 @@
         stream.getAudioTracks()[0].onended = () => {
           if (this.capturing) this.onerror({error:'audio-capture'});
         };
-        // A running audio context may still produce no packets after iOS resumes.
-        // Switch once, before prompting the user to speak, if no PCM arrives.
+        // Capture from the first available instant, even if WebKit has
+        // suspended the worklet. Discard this backup on the first live PCM.
+        if (recordedAudio) {
+          try { this.startBackup(); } catch { this.backup = null; }
+        }
+        if (this.backup) this.onaudiostart();
         this.startTimer = setTimeout(() => this.recordInstead(), 160);
         worklet.then(loaded => {
           if (!this.capturing || this.recording) return;
@@ -113,7 +128,8 @@
           clearTimeout(this.startTimer);
           this.rate = context.sampleRate;
           if (ready) this.flush();
-          this.onaudiostart();
+          if (this.backup) this.discardBackup();
+          else this.onaudiostart();
         }
         if (this.started) this.send(data);
         else this.queue.push(data);
@@ -121,26 +137,39 @@
       this.source.connect(this.node).connect(context.destination);
     }
 
+    startBackup() {
+      const recorder = new MediaRecorder(this.stream);
+      const parts = [];
+      recorder.ondataavailable = event => {
+        if (this.needed && this.recording === recorder && event.data.size) parts.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (this.recording === recorder) this.recordingError('audio-capture');
+        if (this.backup === recorder) this.backup = null;
+      };
+      recorder.onstop = () => {
+        if (!this.needed || this.recording !== recorder) return;
+        if (!this.stopped) return this.onerror({error:'audio-capture'});
+        this.decodeRecording(new Blob(parts,{type:recorder.mimeType}));
+      };
+      recorder.start();
+      this.backup = recorder;
+    }
+
+    discardBackup() {
+      const recorder = this.backup;
+      this.backup = null;
+      if (recorder?.state === 'recording') recorder.stop();
+    }
+
     recordInstead() {
       if (!this.capturing || this.recording || this.rate) return;
       clearTimeout(this.startTimer);
       this.closeAudio();
-      if (!recordedAudio) return this.onerror({error:'audio-capture'});
-      try {
-        const recorder = this.recording = new MediaRecorder(this.stream);
-        const parts = [];
-        recorder.ondataavailable = event => {
-          if (this.needed && event.data.size) parts.push(event.data);
-        };
-        recorder.onerror = () => this.recordingError('audio-capture');
-        recorder.onstop = () => {
-          if (!this.needed) return;
-          if (!this.stopped) return this.onerror({error:'audio-capture'});
-          this.decodeRecording(new Blob(parts,{type:recorder.mimeType}));
-        };
-        recorder.start();
-        this.onaudiostart();
-      } catch { this.onerror({error:'audio-capture'}); }
+      if (!this.backup) return this.onerror({error:'audio-capture'});
+      this.recording = this.backup;
+      this.backup = null;
+      this.onmodechange?.();
     }
 
     async decodeRecording(blob) {
@@ -185,6 +214,9 @@
     }
 
     result({text,final}) {
+      // Once the finger lifts, skip interim guesses from queued packets.
+      // A recorded clip in particular is decoded entirely after release.
+      if (this.stopped && !final) return;
       if (text) this.onresult({results:[Object.assign([{transcript:text}],{isFinal:final})]});
       if (final && active === this) {
         active = null;
@@ -206,6 +238,7 @@
       this.stopped = true;
       clearTimeout(this.startTimer);
       try {
+        this.discardBackup();
         if (this.recording?.state === 'recording') this.recording.stop();
       } finally {
         stopTracks(this.stream);
@@ -215,6 +248,8 @@
     }
 
     stop() {
+      // A short press may finish before the first worklet callback.
+      if (this.backup) this.recordInstead();
       this.release();
       this.onaudioend();
       if (this.started) decoder.postMessage({id:this.id, action:'stop'});

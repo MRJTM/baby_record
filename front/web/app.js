@@ -534,6 +534,7 @@ function switchView(view) {
   $('#view-title').textContent = VIEW_COPY[view][0];
   $('#view-subtitle').textContent = VIEW_COPY[view][1];
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
+  if (view === 'agent') window.prepareVoice?.();
   if (view === 'analytics') renderAnalytics();
   if (view === 'records') renderRecords();
 }
@@ -736,14 +737,14 @@ function selectThread(id) {
 
 async function sendMessage(raw) {
   const text = raw.trim();
-  if (state.voice?.phase === 'finishing' && !state.voice.heard) return;
-  if (state.voice) cancelVoice();
+  // Never submit a partial transcript, including via Return or requestSubmit().
+  if (state.voice) return;
   if (!text || state.sending || !state.babyId) return;
   if (!navigator.onLine) return toast('当前离线，联网后再发送');
   $('#chat-input').blur();
   showVoice();
   state.sending = true;
-  $('.composer-button.send').disabled = true;
+  updateSendButton();
   const imageId = state.imageId;
   const turn = state.retryTurn?.text === text && state.retryTurn.imageId===imageId ? state.retryTurn : { id:crypto.randomUUID(), threadId:state.thread, text, imageId };
   const input = $('#chat-input');
@@ -776,7 +777,7 @@ async function sendMessage(raw) {
     renderMessages();
     if (!input.value) setChatInput(text);
     toast(error.message);
-  } finally { state.sending = false; $('.composer-button.send').disabled = false; }
+  } finally { state.sending = false; updateSendButton(); }
 }
 
 /* ================= 首页右侧状态 ================= */
@@ -1107,14 +1108,19 @@ function setChatInput(text) {
   input.scrollTop = input.scrollHeight;
 }
 
+function updateSendButton() {
+  $('.composer-button.send').disabled = Boolean(state.sending || state.voice);
+}
+
 function showVoice(message = '') {
+  updateSendButton();
   const button = $('#voice-button');
   const phase = state.voice?.phase;
   const pressed = phase === 'starting' || phase === 'listening';
   button.dataset.phase = phase || 'idle';
   button.classList.toggle('listening',phase === 'listening');
   button.setAttribute('aria-pressed',String(pressed));
-  $('span',button).textContent = phase === 'starting' ? '启动中…' : phase === 'listening' ? '松开结束' : '按住说话';
+  $('span',button).textContent = pressed ? '松开结束' : '按住说话';
   $('#voice-status').textContent = message;
   $('#voice-panel').classList.toggle('hidden',!message);
 }
@@ -1151,19 +1157,19 @@ function waitForTranscript(voice) {
   voice.phase = 'finishing';
   detachPress(voice);
   const loading = voice.recognition.loading;
-  showVoice(voice.heard ? '' : loading ? '已停止收音，正在加载中文语音包…' : '正在转成文字…');
+  showVoice(loading ? '已停止收音，正在加载中文语音包…' : '正在转成文字…');
   // Allow a longer decode only when capture has explicitly ended.
   const timeout = voice.ended ? 250 : loading && voice.audioEnded ? 90000 :
     voice.audioEnded ? (voice.recognition.recording ? 12000 : 4000) : 1500;
   voice.timer = setTimeout(() => {
-    if (state.voice === voice) cancelVoice(voice.heard ? '' : '没有识别到文字，请按住，等提示后再说');
+    if (state.voice === voice) cancelVoice(voice.heard ? '已保留识别到的文字，请核对后发送' : '没有识别到文字，请重新按住说话');
   },timeout);
 }
 
 function releaseVoice() {
   const voice = state.voice;
   if (!voice || voice.phase === 'finishing') return;
-  if (voice.phase === 'starting' && !voice.started) return cancelVoice('请按住，看到「松开结束」再开始说话');
+  if (voice.phase === 'starting' && !voice.started) return cancelVoice('还没收到声音，请重新按住说话');
   waitForTranscript(voice);
   // stop() stops listening but can still deliver the first (or final) result.
   // Set the phase first because some implementations fire events synchronously.
@@ -1176,7 +1182,7 @@ function appendSpeech(draft, words) {
   return draft + separator + words;
 }
 
-function startVoice(pointerId, bounds) {
+function startVoice(pointerId, bounds, touch = false) {
   const previousId = state.voice?.recognition.pendingId;
   const retainedAudio = state.voice?.recognition.pendingAudio;
   const previousDraft = state.voice?.initial;
@@ -1190,7 +1196,7 @@ function startVoice(pointerId, bounds) {
   if (initial.length >= input.maxLength) return toast('输入已满，请先发送或删减文字');
   try {
     const recognition = new Recognition();
-    const voice = {recognition, pointerId, bounds, initial, phase:'starting', heard:false};
+    const voice = {recognition, pointerId, bounds, touch, initial, phase:'starting', heard:false};
     state.voice = voice;
     if (previousId) {
       recognition.previousId = previousId;
@@ -1214,7 +1220,7 @@ function startVoice(pointerId, bounds) {
       if (recognition.recording) return '可以说话了，松手后转成文字';
       return recognition.loading ? '可以说话了，正在加载本机中文语音包…' : '可以说话了，松开结束';
     };
-    recognition.onmodelready = () => {
+    recognition.onmodechange = recognition.onmodelready = () => {
       if (state.voice !== voice) return;
       if (voice.phase === 'listening') showVoice(listeningHint());
       if (voice.phase === 'finishing') waitForTranscript(voice);
@@ -1263,7 +1269,6 @@ function startVoice(pointerId, bounds) {
       setChatInput(text);
       if (text.length > input.maxLength) return cancelVoice('已达到字数上限，请检查文字后发送');
       if (voice.ended && voice.final) cancelVoice();
-      else if (voice.phase === 'finishing') showVoice();
     };
     recognition.onerror = event => {
       if (state.voice !== voice) return;
@@ -1303,7 +1308,7 @@ function bindHoldToTalk() {
     event.preventDefault();
     const bounds = button.getBoundingClientRect();
     try { button.setPointerCapture(event.pointerId); } catch { /* Window events still handle release. */ }
-    startVoice(event.pointerId,bounds);
+    startVoice(event.pointerId,bounds,event.pointerType === 'touch');
   });
   const endPointer = event => {
     const voice = state.voice;
@@ -1314,12 +1319,21 @@ function bindHoldToTalk() {
   window.addEventListener('pointerup',endPointer,true);
   window.addEventListener('pointercancel',endPointer,true);
   button.addEventListener('lostpointercapture',endPointer);
+  // Some iOS gestures finish without a pointerup. Only handle the last
+  // finger, and never let an unrelated touch finish a keyboard press.
+  const endTouch = event => {
+    if (event.touches.length || !state.voice?.touch || state.voice.phase === 'finishing') return;
+    if (event.type === 'touchend') releaseVoice();
+    else cancelVoice();
+  };
+  window.addEventListener('touchend',endTouch,true);
+  window.addEventListener('touchcancel',endTouch,true);
   window.addEventListener('pointermove',event => {
     const voice = state.voice;
     if (!voice || voice.pointerId !== event.pointerId) return;
     // Use the original bounds: closing an onscreen keyboard can move the composer.
     const {left,right,top,bottom} = voice.bounds;
-    const slop = event.pointerType === 'touch' ? 14 : 0;
+    const slop = event.pointerType === 'touch' ? 36 : 0;
     if ((event.pointerType === 'mouse' && !event.buttons) || event.clientX < left - slop || event.clientX > right + slop ||
         event.clientY < top - slop || event.clientY > bottom + slop) cancelVoice(voice.heard ? '' : '已滑出按钮，语音已取消');
   },true);
@@ -1332,12 +1346,13 @@ function bindHoldToTalk() {
     if (state.voice?.pointerId === null && (event.key === ' ' || event.key === 'Enter')) releaseVoice();
   },true);
   button.addEventListener('blur',() => { if (state.voice?.pointerId === null) cancelVoice(); });
-  $('#chat-input').addEventListener('focus',() => { if (state.voice) cancelVoice(); });
+  $('#chat-input').addEventListener('focus',() => { if (state.voice && state.voice.phase !== 'finishing') cancelVoice(); });
   const interrupt = () => { if (state.voice) cancelVoice(); };
   document.addEventListener('visibilitychange',() => { if (document.hidden) interrupt(); });
   document.addEventListener('freeze',interrupt);
   window.addEventListener('blur',interrupt);
   window.addEventListener('pagehide',interrupt);
+  window.addEventListener('pageshow',() => { if (state.babyId && state.view === 'agent') window.prepareVoice?.(); });
 }
 
 function bindEvents() {
