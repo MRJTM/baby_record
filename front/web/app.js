@@ -1156,14 +1156,17 @@ function waitForTranscript(voice) {
   clearTimeout(voice.timer);
   voice.phase = 'finishing';
   detachPress(voice);
-  showVoice('正在转成文字…');
-  // Allow a longer decode only when capture has explicitly ended.
-  const timeout = voice.interrupted ? 650 : voice.ended ? 250 :
+  const preparing = voice.recognition.preparing;
+  showVoice(preparing ? '已停录 · ' + preparing : '正在转成文字…');
+  // Bound a cold start even if progress events keep arriving.
+  const timeout = preparing && voice.audioEnded ? 12000 :
+    voice.interrupted ? 650 : voice.ended ? 250 :
     voice.audioEnded ? (voice.recognition.recording ? 12000 : 4000) : 1500;
   voice.timer = setTimeout(() => {
     if (state.voice !== voice) return;
     if (voice.heard) return cancelVoice('已保留识别到的文字，请核对后发送');
     if (voice.interrupted) return browserVoiceInterrupted();
+    if (voice.recognition.preparing) return cancelVoice('本机识别还未就绪，请稍后重试');
     cancelVoice('没有识别到文字，请重新按住说话');
   },timeout);
 }
@@ -1227,7 +1230,7 @@ function startVoice(pointerId, bounds, touch = false) {
   const previousRange = state.voice?.range;
   if (state.voice?.phase === 'finishing') cancelVoice('',retainedAudio);
   if (state.voice || state.view !== 'agent' || document.hidden || $('#voice-button').disabled) return;
-  const Recognition = window.voiceEngine ? window.voiceEngine() : window.SpeechRecognition || window.webkitSpeechRecognition;
+  const Recognition = window.voiceEngine ? window.voiceEngine(true) : window.SpeechRecognition || window.webkitSpeechRecognition;
   const input = $('#chat-input');
   const initial = input.value;
   const range = speechRange(input);
@@ -1257,8 +1260,14 @@ function startVoice(pointerId, bounds, touch = false) {
     recognition.interimResults = true;
     recognition.continuous = true;
     const listeningHint = () => {
+      if (recognition.preparing) return '正在听 · ' + recognition.preparing;
       if (recognition.recording) return '可以说话了，松手后转成文字';
-      return '正在听，松开结束';
+      return recognition.preparing === undefined ? '浏览器正在听，松开结束' : '本机正在听，松开结束';
+    };
+    recognition.onprogress = () => {
+      if (state.voice !== voice) return;
+      if (voice.phase === 'listening') showVoice(listeningHint());
+      if (voice.phase === 'finishing') showVoice('已停录 · ' + recognition.preparing);
     };
     recognition.onmodechange = () => {
       if (state.voice !== voice) return;

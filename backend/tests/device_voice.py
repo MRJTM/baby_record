@@ -118,6 +118,25 @@ with sync_playwright() as pw:
             print(browser.name,i+1,result,page.locator("#voice-status").text_content(),flush=True)
             assert result==("，".join(samples[:2]) if i==1 else samples[i]), (result, errors)
         assert len(models)==1, models
+        # Delete the entire transcript with the input still focused, then
+        # immediately press again. No send, blur or page refresh in between.
+        for i in (0,1):
+            entry.focus()
+            entry.select_text()
+            page.keyboard.press("Backspace")
+            expect(entry).to_have_value("")
+            expect(entry).to_be_focused()
+            press(i)
+            expect(mic).to_have_attribute("data-phase","listening")
+            expect(entry).not_to_have_value("",timeout=4500)
+            assert page.evaluate("tracks.at(-1).readyState==='live'")
+            page.wait_for_timeout(round(page.evaluate("wavs[which].duration")*1000))
+            page.mouse.up()
+            stopped()
+            expect(mic).to_have_attribute("data-phase","idle")
+            expect(entry).to_have_value(samples[i])
+            assert writes==["POST"]
+            print(browser.name,"cleared, held again",entry.input_value(),flush=True)
         # Start another phrase immediately, without waiting for the first end event.
         entry.fill("")
         entry.blur()
@@ -204,6 +223,62 @@ with sync_playwright() as pw:
         page.evaluate("window.dispatchEvent(new Event('pagehide'))")
         page.mouse.up()
         stopped()
+        # Hold back the ready signal from a real decoder. A second WebKit
+        # dictation would return nothing during this cold start.
+        page.evaluate("""()=>{
+            const Base = Worker;
+            window.Worker = class extends Base {
+              constructor(...args) {
+                super(...args);
+                this.addEventListener('message', event => {
+                  if (!event.data.ready) return;
+                  event.stopImmediatePropagation();
+                  window.completeWarmup = () => this.onmessage({data:event.data});
+                });
+              }
+            };
+            window.dictations = 0;
+            class BrowserOnce {
+              start() {
+                this.onaudiostart();
+                if (++window.dictations === 1) {
+                  this.onresult({results:[Object.assign([{transcript:'宝宝今天睡了多久'}],{isFinal:true})]});
+                }
+              }
+              stop() { this.onend(); }
+              abort() {}
+            }
+            Object.defineProperty(window,'SpeechRecognition',{value:BrowserOnce,configurable:true});
+            const mode = document.querySelector('#speech-mode');
+            mode.value='auto';
+            mode.dispatchEvent(new Event('change'));
+        }""")
+        for _ in range(200):
+            if page.evaluate("!!window.completeWarmup"): break
+            page.wait_for_timeout(50)
+        assert page.evaluate("!!window.completeWarmup"), errors
+        entry.fill("")
+        press(0)
+        expect(entry).to_have_value(samples[0])
+        page.mouse.up()
+        expect(mic).to_have_attribute("data-phase","idle")
+        entry.focus()
+        entry.select_text()
+        page.keyboard.press("Backspace")
+        expect(entry).to_have_value("")
+        expect(entry).to_be_focused()
+        press(1)
+        expect(mic).to_have_attribute("data-phase","listening")
+        page.wait_for_timeout(900)
+        assert page.evaluate("dictations===1 && tracks.at(-1).readyState==='live'")
+        page.evaluate("completeWarmup()")
+        expect(entry).not_to_have_value("",timeout=3500)
+        print(browser.name,"iPhone auto, delayed model, interim:",entry.input_value(),flush=True)
+        page.wait_for_timeout(2200)
+        page.mouse.up()
+        stopped()
+        expect(mic).to_have_attribute("data-phase","idle")
+        expect(entry).to_have_value(samples[1])
         assert not errors and writes==["POST"], (errors,writes)
         print(browser.name, "PASS consecutive presses, send, delayed permission, background, only text sent",flush=True)
         br.close()

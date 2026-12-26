@@ -6,15 +6,19 @@
   const recordedAudio = window.MediaRecorder && window.OfflineAudioContext;
   const available = !!(navigator.mediaDevices?.getUserMedia && (liveAudio || recordedAudio) &&
     window.Worker && window.WebAssembly && window.DecompressionStream);
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const nativeAvailable = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   const modeKey = 'baby_record_voice_mode';
   // Use the browser's live dictation API on a cold start, including iOS.
   // Never switch a user's explicit local-only choice to a network recognizer.
+  let usedBrowser = false;
   const saved = localStorage.getItem(modeKey);
   select.value = !nativeAvailable ? 'device' : !available ? 'system' :
     ['device','system'].includes(saved) ? saved : 'auto';
   if (available && nativeAvailable) document.querySelector('#speech-setting').classList.remove('hidden');
   select.onchange = () => {
+    usedBrowser = false;
     localStorage.setItem(modeKey,select.value);
     if (select.value === 'system') resetDecoder();
     else {
@@ -85,6 +89,7 @@
       if (data.progress != null && !ready) {
         watch();
         preparationStatus(data.progress >= 100 ? '正在启动本机识别…' : '下载中文语音包 ' + data.progress + '%');
+        active?.onprogress?.();
         return;
       }
       if (data.ready) {
@@ -92,6 +97,8 @@
         clearTimeout(stallTimer);
         ready = true;
         preparationStatus();
+        active?.flush();
+        active?.onmodechange?.();
       } else if (active?.id === data.id) active.result(data);
       else if (data.final && data.text && data.id === active?.previousId) {
         // Worker messages stay in order. Complete the preceding phrase before
@@ -119,6 +126,7 @@
   class DeviceSpeech {
     id = ++nextId;
     queue = [];
+    get preparing() { return ready ? '' : statusText; }
     get pendingId() { return this.stopped ? this.id : null; }
     get pendingAudio() { return this.stopped && !this.started ? this : null; }
     get needed() { return active === this || active?.previousAudio === this; }
@@ -293,6 +301,7 @@
     }
 
     flush() {
+      if (!ready) return;
       // A previous press may still be decoding its in-memory clip. Queue the
       // next press's PCM until both can be sent to the worker in order.
       if (this.previousAudio) {
@@ -364,11 +373,19 @@
     }
   }
 
-  window.voiceEngine = () => {
-    // Snapshot the engine only once per press. A mid-sentence download
-    // completion is used on the next press, never in this one.
+  window.voiceEngine = (beginPress = false) => {
+    // WebKit can stop returning results on a second browser dictation.
+    // Keep the first cold-start press available, then use a fresh local
+    // stream even if the worker is still preparing. Draft edits must not
+    // reset that choice. Explicit system/local settings remain independent.
     if (ready && select.value !== 'system') return DeviceSpeech;
     if (select.value === 'device') return null;
+    if (ios && select.value === 'auto' && usedBrowser) {
+      // A stalled download may have been torn down between presses.
+      if (beginPress && !decoder) prepareVoice();
+      if (decoder) return DeviceSpeech;
+    }
+    if (beginPress) usedBrowser = true;
     return window.SpeechRecognition || window.webkitSpeechRecognition;
   };
   window.addEventListener('pagehide',resetDecoder);
