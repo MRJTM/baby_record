@@ -13,6 +13,7 @@ const config = path.join(dir, '.env');
 if (!hosted && existsSync(config)) process.loadEnvFile(config);
 process.env.TZ = 'Asia/Shanghai';
 const { authenticate, withSession, babyData, claimImport, fail, digest } = await import('./database.js');
+const { validId, validJPEG, imageRequest, attachLibrary, readLibrary, linkSources } = await import('./library.js');
 const { ask, reviewTurn } = await import('./agent.js');
 
 const PORT = Number(process.env.PORT || 18787);
@@ -104,20 +105,20 @@ async function serveStatic(res, pathname) {
   }
 }
 
-async function bodyOf(req) {
+async function bodyOf(req,limit=32000) {
   if (req.method === 'GET') return {};
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, '需要 JSON');
   // Vercel can provide a parsed request body. Local Node passes a stream.
   if (hosted && req.body !== undefined) {
     const payload = req.body;
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || JSON.stringify(payload).length > 32000) fail(400,'请求内容无效');
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || JSON.stringify(payload).length > limit) fail(400,'请求内容无效');
     return payload;
   }
   let raw = '';
   req.setEncoding('utf8');
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 32000) fail(413, '输入太长了');
+    if (raw.length > limit) fail(413, '输入太长了');
   }
   try {
     const value = JSON.parse(raw || '{}');
@@ -126,34 +127,13 @@ async function bodyOf(req) {
   fail(400, '请求内容无效');
 }
 
-const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
 const presetAvatars = new Set([
   'girl-bow','girl-buns','girl-daisy','boy-curl','boy-cap','boy-bib',
   'bunny','bear','chick','cat','panda','koala', // Previously saved profiles.
 ]);
 function validAvatar(value) {
   if (value === null || presetAvatars.has(value)) return true;
-  const prefix = 'data:image/jpeg;base64,';
-  if (typeof value !== 'string' || value.length > 28000 || !value.startsWith(prefix)) return false;
-  const encoded = value.slice(prefix.length);
-  const bytes = Buffer.from(encoded,'base64');
-  if (bytes.length < 32 || bytes.toString('base64') !== encoded ||
-      bytes.readUInt16BE(0) !== 0xffd8 || bytes.readUInt16BE(bytes.length-2) !== 0xffd9) return false;
-  // Read JPEG frame dimensions without decompressing untrusted input.
-  let frame = false;
-  for (let offset = 2; offset + 4 <= bytes.length;) {
-    if (bytes[offset] !== 0xff) return false;
-    const marker = bytes[offset+1];
-    const length = bytes.readUInt16BE(offset+2);
-    if (length < 2 || offset + 2 + length > bytes.length - 2) return false;
-    if (marker === 0xda) return frame;
-    if (marker === 0xc0 || marker === 0xc2) {
-      if (frame || length < 11 || bytes.readUInt16BE(offset+5) !== 192 || bytes.readUInt16BE(offset+7) !== 192) return false;
-      frame = true;
-    } else if (marker !== 0xc4 && marker >= 0xc0 && marker <= 0xcf) return false;
-    offset += 2 + length;
-  }
-  return false;
+  return validJPEG(value,28000,192,true);
 }
 function profile(input) {
   const name = cleanText(input.name, 30);
@@ -163,6 +143,12 @@ function profile(input) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || !Number.isFinite(+date) ||
       date.toISOString().slice(0,10) !== birthDate || birthDate > new Date().toLocaleDateString('sv-SE')) fail(400,'出生日期无效');
   const data = { name, birthDate, sex: ['男','女'].includes(input.sex) ? input.sex : '', updatedAt:new Date().toISOString() };
+  if (input.birthTime !== undefined) {
+    const time=input.birthTime;
+    if (typeof time!=='string' || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) fail(400,'出生时间请填写到小时和分钟');
+    if (time && new Date(birthDate+'T'+time+':00') > new Date()) fail(400,'出生时间不能晚于现在');
+    data.birthTime=time;
+  }
   // Older app versions omit avatar on PUT. Preserve the saved photo in that case.
   if (input.avatar !== undefined) {
     if (!validAvatar(input.avatar)) fail(400,'头像无效，请重新选择');
@@ -175,6 +161,7 @@ function profile(input) {
 const recoveryId = turnId => 'recovered-' + turnId.toLowerCase();
 async function readBaby(db, id) {
   const baby = await babyData(db,id);
+  await attachLibrary(db,baby);
   const ids = new Set(baby.records.map(r => r.id));
   // The original record_id remains a link for older clients. Each member of
   // a batch also carries the turn ID so removing one never orphans the others.
@@ -235,7 +222,8 @@ async function chat(session, babyId, body) {
     records:existing.recordIds && baby.records.filter(r => existing.recordIds.includes(r.id)),
   };
   // Do not hold an open database transaction while waiting for the model.
-  const result = await ask(baby,threadId,text,{read:(start,end) => session(async db => {
+  if (body.imageId && !baby.images.some(i=>i.id===body.imageId && i.enabled)) fail(404,'资料不可用，请重新选择');
+  const result = await ask(baby,threadId,text,{imageId:body.imageId,library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
     const {rows} = await db.query(`select data from baby_record.records
       where baby_id=$1 and account_id=baby_record.owner_id()
       and data->>'startAt' >= $2 and data->>'startAt' < $3
@@ -261,7 +249,8 @@ async function chat(session, babyId, body) {
     const {rows:[turn]} = await db.query(`insert into baby_record.chat_turns
       (baby_id,thread_id,id,question,answer,record_id) values ($1,$2,$3,$4,$5,$6)
       returning created_at as time`,[babyId,threadId,id,text,result.reply,record?.id ?? null]);
-    return reviewTurn({ ...turn, id, threadId, question:text, reply:result.reply, recordId:record?.id, record,
+    await linkSources(db,babyId,id,result.sources);
+    return reviewTurn({ ...turn, id, threadId, imageIds:result.sources?.map(i=>i.id), question:text, reply:result.reply, recordId:record?.id, record,
       records,recordIds:records?.map(r => r.id),engine:result.engine });
   });
 }
@@ -275,7 +264,8 @@ async function api(req,res,url) {
   const method = req.method;
   if (method === 'GET' && route === '/api/health') return send(res,200,{ok:true, service:'baby-record',storage:'supabase'});
   if (req.headers['x-baby-client'] !== '1') fail(403,'请从成长记打开');
-  const body = await bodyOf(req);
+  const image = route.match(/^\/api\/babies\/([^/]+)\/images(?:\/([^/]+)(?:\/(preview|recognize))?)?$/);
+  const body = await bodyOf(req,image && !image[2] && method==='POST' ? 2460000 : 32000);
   const token = req.headers.cookie?.match(/(?:^|;\s*)baby_record_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (method === 'POST' && ['/api/register','/api/login'].includes(route)) {
     while (attempts.length && attempts[0] < Date.now()-60000) attempts.shift();
@@ -308,6 +298,7 @@ async function api(req,res,url) {
   }
   if (!token) fail(401,'请先登录');
   if (!validId(account)) fail(401,'请刷新后重试');
+  if (image) return send(res,200,await imageRequest(session,image[1],image[2],image[3],method,body));
   if (route === '/api/import' && method === 'POST') {
     const code = cleanText(body.code,80);
     if (!code) fail(400,'请填写导入码');

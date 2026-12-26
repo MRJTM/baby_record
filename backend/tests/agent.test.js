@@ -123,3 +123,34 @@ test('旧确认仅给出基于原对话时间的草稿，已有记录和统计�
   assert.equal(reviewTurn({...turn,recordId:'r'}).draft,undefined);
   assert.equal(reviewTurn({...turn,question:'今天睡了多久？',reply:'今天已记录2小时'}).draft,undefined);
 });
+
+test('资料问答只传匹配的文字，不联网、不记账、不把旧答案带入后续普通聊天',async t=>{
+  const doc={id:'a',enabled:true,title:'预约单',notes:'小树门诊',transcription:'下次疫苗接种 10:45',photo:'私人图片',createdAt:'2026-12-01'};
+  const archive={...baby,images:[doc],turns:[]};
+  const options={library:async()=>[doc,{...doc,id:'b',title:'春游',notes:'无关信息',transcription:'黄色外套'}]};
+  const calls=model(t,JSON.stringify({answer:'计划在 10:45 接种',sources:[1,99],record:{type:'other'}}),JSON.stringify({reply:'好'}));
+  const answer=await ask(archive,'thread','下一针是几点？',options);
+  assert.equal(answer.engine,'library');
+  assert.equal(answer.record,undefined);
+  assert.deepEqual(answer.sources.map(r=>r.id),['a']);
+  assert.equal(calls[0].tools,undefined);
+  assert.doesNotMatch(JSON.stringify(calls[0]),/私人图片|无关信息/);
+  archive.turns=[{threadId:'thread',question:'下一针是几点？',reply:answer.reply,imageIds:['a']}];
+  const feed=await ask(archive,'thread','那今天喂了几次？',options);
+  assert.equal(feed.engine,'records');
+  await ask(archive,'thread','你好',options);
+  assert.doesNotMatch(JSON.stringify(calls[1].messages.slice(1)),/10:45|下一针/);
+});
+
+test('未授权或删除的资料不能从聊天历史恢复，模型失败时可直接核对图片',async t=>{
+  const calls=model(t,'');
+  const doc={id:'a',enabled:false,title:'接种单',notes:'',transcription:'09:30',createdAt:'2026-01-02'};
+  const archive={...baby,images:[doc],turns:[{threadId:'test',reply:'📎 宝宝资料库 09:30',question:'疫苗呢？'}]};
+  const none=await ask(archive,'test','宝宝下次打疫苗是哪天？');
+  assert.doesNotMatch(none.reply,/09:30/);
+  assert.equal(calls.length,0);
+  doc.enabled=true;
+  const fallback=await ask(archive,'test','这张图写的什么？',{imageId:'a',library:async()=>[doc]});
+  assert.match(fallback.reply,/核对原图/);
+  assert.equal(fallback.sources[0].id,'a');
+});

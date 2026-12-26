@@ -6,8 +6,10 @@ import pg from 'pg';
 
 // Run with npm test. The fixture lives entirely inside a rolled-back transaction.
 test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', async () => {
+  const pooled=process.env.BABY_DB_HOST.endsWith('.pooler.supabase.com');
   const db = new pg.Client({
-    host: process.env.BABY_DB_HOST, user: 'baby_record_api', database: 'postgres',
+    host: process.env.BABY_DB_HOST, port:pooled?6543:5432, database: 'postgres',
+    user:pooled?'baby_record_api.'+process.env.BABY_DB_PROJECT:'baby_record_api',
     password: process.env.BABY_DB_PASSWORD, connectionTimeoutMillis: 15000,
     ssl: { ca: readFileSync(new URL('../supabase-ca.crt', import.meta.url), 'utf8'), rejectUnauthorized: true },
   });
@@ -39,14 +41,26 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     assert.deepEqual(await readAvatar(second),[{avatar:null}]);
     await insertRecord(first,'one');
     await insertRecord(second,'one');
+    const upload=randomUUID();
     await rows(`insert into baby_record.chat_turns(baby_id,thread_id,id,question,answer,record_id)
-      values ($1,$2,$3,'睡了','已记录','one')`,[first,randomUUID(),randomUUID()]);
+      values ($1,$2,$3,'睡了','已记录','one')`,[first,randomUUID(),upload]);
+    const addImage=baby=>rows(`insert into baby_record.library_images(baby_id,id,title,photo,preview)
+      values ($1,$2,'fixture',$3,$3)`,[baby,upload,Buffer.alloc(80)]);
+    await addImage(first);
+    await rows('insert into baby_record.library_sources(baby_id,turn_id,image_id) values ($1,$2,$2)',[first,upload]);
+    await rows('savepoint wrong_baby');
+    await assert.rejects(addImage(second),{code:'23503'});
+    await rows('rollback to wrong_baby');
     const b = await create();
     await createBaby('B1');
     assert.deepEqual(await readAvatar(first),[]);
     assert.deepEqual(await rows('select id from baby_record.accounts'),[{id:b.account}]);
     assert.deepEqual(await rows('select * from baby_record.records'),[]);
     assert.deepEqual(await rows('select * from baby_record.chat_turns'),[]);
+    assert.deepEqual(await rows('select * from baby_record.library_images'),[]);
+    assert.deepEqual(await rows('select * from baby_record.library_sources'),[]);
+    assert.deepEqual(await rows('update baby_record.library_images set enabled=true returning id'),[]);
+    assert.deepEqual(await rows('delete from baby_record.library_images returning id'),[]);
     assert.deepEqual(await rows("update baby_record.babies set profile=profile where id=$1 returning id",[first]),[]);
     assert.deepEqual(await rows('delete from baby_record.records where baby_id=$1 returning id',[first]),[]);
     await db.query('savepoint mismatch');
@@ -56,6 +70,9 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
       [a.account,{name:'wrong',birthDate:'2026-01-01'}]),{code:'42501'});
     await db.query('rollback to mismatch');
     await identify(a.token);
+    assert.deepEqual(await rows('select id from baby_record.library_images'),[{id:upload}]);
+    await rows('delete from baby_record.library_images where baby_id=$1',[first]);
+    assert.deepEqual(await rows('select * from baby_record.library_sources'),[]);
     await rows('delete from baby_record.records where baby_id=$1',[second]);
     assert.deepEqual(await rows('select record_id from baby_record.chat_turns'),[{record_id:'one'}]);
     await rows('delete from baby_record.records where baby_id=$1',[first]);

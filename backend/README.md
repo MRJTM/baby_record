@@ -20,8 +20,8 @@ python3 tests/device_voice.py "$samples"
 ## 配置
 
 - `.env` 为本机私有文件，配置项见 `.env.example`。已有配置时请保留原文件。
-- `BABY_DB_HOST` 使用目标项目的 Postgres 主机。通过 `supabase-ca.crt` 校验证书。服务只使用独立角色 `baby_record_api`，密码仅保存在后端。
-- `DEEPSEEK_API_KEY` 与 `DEEPSEEK_MODEL` 配置对话。只向模型传递当前宝宝的日龄、性别、当日统计、当前会话最近 5 轮和本次输入。不要在聊天中填写不必要的个人资料。模型不可用时会标示本地解析，仍须成功写入数据库才显示保存成功。
+- `BABY_DB_HOST` 使用目标项目的 Postgres 主机。使用事务池时另设 `BABY_DB_PROJECT` 为项目 ref。通过 `supabase-ca.crt` 校验证书。服务只使用独立角色 `baby_record_api`，密码仅保存在后端。
+- `DEEPSEEK_API_KEY` 与 `DEEPSEEK_MODEL` 配置对话。常规问答会使用当前宝宝的日龄、性别、统计、近期会话和本次输入。启用图片识别时，服务端将压缩图片内联发送给 DeepSeek Flash。资料问答仅使用匹配的文字，不调用联网或记账工具。不要在聊天中填写不必要的个人资料。模型不可用时会标示本地解析，仍须成功写入数据库才显示保存成功。
 
 ## 账号和存储
 
@@ -40,6 +40,8 @@ python3 tests/device_voice.py "$samples"
 - `POST /api/babies`、`GET /api/babies/:id`、`PUT /api/babies/:id`
 - `POST /api/babies/:id/records`、`PUT /api/babies/:id/records/:record`、`DELETE /api/babies/:id/records/:record`
 - `POST /api/babies/:id/agent` 传入当前消息、会话 UUID 和本轮 UUID
+- `POST /api/babies/:id/images` 在同一事务保存上传回执和私有 JPEG。会话只返回图片摘要与来源 ID。档案中的 `birthTime` 为可选 HH:mm，传空字符串可清除。
+- `GET /api/babies/:id/images/:image` 获取图片与文字，附加 `/preview` 获取缩略图。识别使用 `POST .../:image/recognize`，仅允许已启用的图片。识别、修改（PUT）、删除（DELETE）都要提交当前 revision，避免异步覆盖手动更正。
 - `POST /api/import` 使用一次性导入码
 - `GET /api/health` 仅报告服务是否启动
 

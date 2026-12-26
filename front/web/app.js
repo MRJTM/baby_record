@@ -315,6 +315,7 @@ function showProfile(edit = false) {
   $('#baby-name').value = profile.name || '';
   previewAvatar(edit ? profile.avatar ?? null : defaultPortrait(profile.sex),!edit);
   $('#birthday').value = profile.birthDate || '';
+  $('#birth-time').value = profile.birthTime || '';
   $('#birthday').max = dayKey();
   $('#gender').value = profile.sex || '';
   $('#profile-title').textContent = edit ? '编辑宝宝资料' : state.babyId ? '添加宝宝' : '认识一下宝宝';
@@ -352,6 +353,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
 }
 function activateBaby(baby) {
   cancelVoice();
+  library.reset(baby.images || []);
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
     selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
@@ -362,7 +364,7 @@ function activateBaby(baby) {
   $('#account').close();
   $('#account-name').textContent = state.user.username;
   $('#baby-list').innerHTML = state.babies.map(item => `<button data-baby="${item.id}" class="${item.id === baby.id ? 'active' : ''}">
-    <span class="baby-icon">${avatarMarkup(item.profile.avatar,item.profile.name)}</span>${escapeHtml(item.profile.name)}<small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
+    <span class="baby-icon">${avatarMarkup(item.profile.avatar,item.profile.name)}</span><span>${escapeHtml(item.profile.name)}<span class="birth-label">${escapeHtml([item.profile.birthDate,item.profile.birthTime].filter(Boolean).join(' '))} 出生</span></span><small>${item.id === baby.id ? '当前宝宝' : '切换'}</small></button>`).join('');
   for (const el of $$('.mobile-baby .baby-icon,.baby-chip .baby-icon')) el.innerHTML = avatarMarkup(baby.profile.avatar,baby.profile.name);
   $('#baby-age').textContent = $('#mobile-baby-age').textContent = '出生第 '+babyAge()+' 天';
   $('#baby-name-side').textContent = $('#mobile-baby-name').textContent = baby.profile.name;
@@ -430,11 +432,11 @@ function bindAccount() {
     const editing = state.editProfile;
     const updated = await write(editing ? babyPath() : '/babies',{
       avatar: editing && state.draftAvatar === (state.profile.avatar ?? null) ? undefined : state.draftAvatar,
-      name:$('#baby-name').value, birthDate:$('#birthday').value, sex:$('#gender').value,
+      name:$('#baby-name').value, birthDate:$('#birthday').value, birthTime:$('#birth-time').value, sex:$('#gender').value,
     }, editing ? 'PUT' : 'POST');
     if (editing) state.babies = state.babies.map(b => b.id === updated.id ? updated : b);
     else state.babies.push(updated);
-    activateBaby({...updated,records:editing ? state.records : [],turns:editing ? state.turns : []});
+    activateBaby({...updated,records:editing ? state.records : [],turns:editing ? state.turns : [],images:editing ? state.images : []});
   });
   bindForm('#import-form',async () => {
     const result = await write('/import',{code:$('#import-code').value.trim()});
@@ -680,11 +682,13 @@ function renderMessages() {
         <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : message.role === 'assistant' ? formatReply(content) : escapeHtml(content)}</div>
         ${missing && message.turnId && !records.length ? `<button class="ask-again" data-ask-again="${escapeHtml(message.turnId)}">重新提问</button>` : ''}
         ${parsed}
+        ${library.cards(message.turnId)}
         ${message.draft && message.turnId && !records.length ? `<button class="ask-again" data-recover-turn="${escapeHtml(message.turnId)}">核对补记</button>` : ''}
         <div class="message-meta">${message.role === 'assistant' ? '小漪 · ' : ''}${message.time ? formatTime(message.time) : ''}</div>
       </div>`;
     container.appendChild(wrapper);
   }
+  library.previews(container);
   requestAnimationFrame(() => {
     const last = container.lastElementChild;
     // Keep the first line of a long answer in view without scrolling the page.
@@ -714,6 +718,7 @@ function selectThread(id) {
   if (state.sending) return toast('小漪正在回复，请稍候');
   cancelVoice();
   state.thread = id || crypto.randomUUID();
+  library.attach(null);
   state.retryTurn = null;
   setChatInput('');
   state.messages = state.turns.filter(turn => turn.threadId === id).flatMap(turn => [
@@ -735,7 +740,8 @@ async function sendMessage(raw) {
   showVoice();
   state.sending = true;
   $('.composer-button.send').disabled = true;
-  const turn = state.retryTurn?.text === text ? state.retryTurn : { id:crypto.randomUUID(), threadId:state.thread, text };
+  const imageId = state.imageId;
+  const turn = state.retryTurn?.text === text && state.retryTurn.imageId===imageId ? state.retryTurn : { id:crypto.randomUUID(), threadId:state.thread, text, imageId };
   const input = $('#chat-input');
   setChatInput('');
   const prior = state.messages.slice();
@@ -751,7 +757,8 @@ async function sendMessage(raw) {
     const records = batch || (record ? [record] : []);
     savedTurn.recordIds = records.map(r => r.id);
     state.turns.push(savedTurn);
-    if (result.engine) $('#agent-status').textContent = ({web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek'})[result.engine] || '本地解析';
+    library.attach(null);
+    if (result.engine) $('#agent-status').textContent = ({web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
     state.messages.pop();
     if (records.length) {
       locateRecord(records.at(-1));
@@ -1485,6 +1492,7 @@ function mobileApp() {
 
 function init() {
   mobileApp();
+  library.bind();
   bindEvents();
   bindAccount();
   $('#today-label').textContent = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());

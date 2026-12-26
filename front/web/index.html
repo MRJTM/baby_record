@@ -135,7 +135,10 @@
             <p id="avatar-status" role="status"></p>
           </div>
           <label>宝宝的名字<input id="baby-name" maxlength="30" autocomplete="off" placeholder="小名也可以" required></label>
-          <label>出生日期<input id="birthday" type="date" required></label>
+          <div class="birth-fields">
+            <label>出生日期<input id="birthday" type="date" required></label>
+            <label>出生时间（选填）<input id="birth-time" type="time" step="60"></label>
+          </div>
           <label>性别<select id="gender"><option value="">暂不填写</option><option>女</option><option>男</option></select></label>
           <p class="error" role="alert"></p>
           <button class="button primary" id="profile-submit">创建宝宝档案</button>
@@ -172,6 +175,7 @@
     <div class="sheet">
       <header class="dialog-header"><div><span class="section-kicker" id="account-name"></span><h2>我的宝宝</h2></div><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
       <div id="baby-list"></div>
+      <button id="open-library" class="button secondary"><svg><use href="#i-album"/></svg>宝宝资料库</button>
       <button id="edit-baby" class="button secondary">编辑当前资料</button>
       <button id="add-baby" class="button primary"><svg><use href="#i-plus"></use></svg>添加宝宝</button>
       <button class="install-help" type="button" data-install>添加到主屏幕</button>
@@ -182,6 +186,42 @@
       <p class="error" role="alert"></p>
     </div>
   </dialog>
+  <dialog class="record-dialog" id="library" aria-labelledby="library-name">
+    <div class="sheet">
+      <header class="dialog-header"><div><span class="section-kicker" id="library-owner"></span><h2 id="library-name">宝宝资料库</h2></div><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
+      <div class="pick-photo">
+        <button class="button primary" id="library-pick"><svg><use href="#i-album"/></svg>从相册选</button>
+        <button class="button secondary" id="library-camera"><svg><use href="#i-camera"/></svg>拍照</button>
+      </div>
+      <input id="library-file" type="file" accept="image/*" hidden>
+      <input id="library-capture" type="file" accept="image/*" capture="environment" hidden>
+      <p class="error" role="alert"></p>
+      <div id="library-list"></div>
+    </div>
+  </dialog>
+  <dialog class="record-dialog" id="image-detail" aria-labelledby="image-heading">
+    <div class="sheet">
+      <header class="dialog-header"><h2 id="image-heading">保存图片</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
+      <button id="image-zoom" aria-label="放大查看图片"><img alt="资料图片" id="image-photo"><span>放大查看</span></button>
+      <label class="field"><span>标题（选填）</span><input id="image-title" maxlength="60" placeholder="例如，疫苗接种时间表"></label>
+      <label class="field"><span>备注（选填）</span><textarea id="image-notes" rows="2" maxlength="1000" placeholder="补充需要记住的信息"></textarea></label>
+      <div id="image-saved" class="hidden">
+        <label class="field"><span>图片内容 · 请对照图片核对</span><textarea id="image-text" rows="5" maxlength="8000" placeholder="可填写或更正日期、时间、地点等"></textarea></label>
+        <button id="recognize-image" class="text-button">重新识别</button>
+      </div>
+      <label class="image-switch"><input id="image-ai" type="checkbox">允许小漪用这份资料回答问题</label>
+      <p class="image-hint" id="image-privacy"></p>
+      <p role="status" id="image-status"></p>
+      <p class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="text-button hidden" id="image-remove">删除</button>
+        <span class="action-spacer"></span>
+        <button class="button secondary hidden" id="image-ask">问小漪</button>
+        <button class="button primary" id="image-save">保存并识别</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="image-lightbox"><img alt="资料大图"><button data-close>关闭</button></dialog>
   <dialog class="record-dialog" id="install">
     <div class="sheet">
       <header class="dialog-header"><h2>添加到 iPhone 主屏幕</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"></use></svg></button></header>
@@ -258,7 +298,9 @@
                 <button data-prompt="12 点瓶喂 120 毫升">12 点瓶喂 120 毫升</button>
                 <button data-prompt="宝宝今天睡了多久">今天睡了多久？</button>
               </div>
+              <button class="hidden" id="chat-attachment" aria-label="取消引用图片"></button>
               <form class="composer" id="chat-form">
+                <button type="button" class="composer-button" id="attach-image" aria-label="上传图片或打开宝宝资料库" title="上传图片或打开宝宝资料库"><svg><use href="#i-album"/></svg></button>
                 <textarea id="chat-input" rows="1" enterkeyhint="send" placeholder="记录或提问…" aria-label="输入记录或问题" maxlength="2000"></textarea>
                 <button type="button" class="composer-button mic" id="voice-button" aria-pressed="false" aria-describedby="voice-status"><svg aria-hidden="true"><use href="#i-mic"></use></svg><span>按住说话</span></button>
                 <button type="submit" class="composer-button send" aria-label="发送" title="发送"><svg><use href="#i-send"></use></svg></button>
@@ -388,6 +430,7 @@
   <script src="speech/input.js"></script>
   <script src="who-growth.js"></script>
   <script src="growth-chart.js"></script>
+  <script src="library.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -77,8 +77,8 @@ function measurementParts(text) {
   return pieces;
 }
 
-function measurementTime(text, now, birth, age) {
-  const d = age ? new Date(age.date+'T00:00:00') : new Date(now);
+function measurementTime(text, now, birth, age, birthTime) {
+  const d = age ? new Date(age.date+'T'+(age.label==='出生' && birthTime || '00:00')+':00') : new Date(now);
   const match = text.match(/(?:(\d{4})[年/-])?(\d{1,2})[月/-](\d{1,2})[日号]?/);
   if (match) {
     const [,y,m,day] = match;
@@ -154,7 +154,7 @@ export function growthMessage(raw, baby, now = new Date()) {
     const values = readValues(part.text,parts.length > 1);
     if (!values) return clarify();
     const age = part.marker && milestone(part.marker,baby.profile.birthDate);
-    const startAt = measurementTime(part.text,now,baby.profile.birthDate,age);
+    const startAt = measurementTime(part.text,now,baby.profile.birthDate,age,baby.profile.birthTime);
     if (!startAt) return respond('这次没有保存。请核对测量日期，不能早于出生或晚于今天。');
     const entry = byTime.get(startAt) || {type:'growth',startAt,endAt:startAt,heightCm:null,weightKg:null};
     if (age) entry.note = age.label;

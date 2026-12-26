@@ -112,3 +112,12 @@ test('一组有歧义、缺失单位、日期越界或仅为询问时，整句�
     assert.ok(!result?.record && !result?.records,text);
   }
 });
+
+test('出生时刻支持凌晨分钟，出生测量使用档案时间，未填写不虚构时刻',async()=>{
+  const timed={...baby,profile:{...baby.profile,birthTime:'00:03'}};
+  const data=growthMessage('宝宝出生时是50cm，2855克，满月时8斤，55cm',timed,now);
+  assert.equal(data.records[0].startAt,'2026-09-04T00:03:00');
+  assert.equal(data.records[1].startAt,'2026-10-04T00:00:00');
+  assert.match((await ask(timed,'t','宝宝是几点出生的？')).reply,/00:03/);
+  assert.match((await ask(baby,'t','宝宝出生时间')).reply,/还没有填写/);
+});
