@@ -11,7 +11,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const hosted = process.env.VERCEL === '1';
 const config = path.join(dir, '.env');
 if (!hosted && existsSync(config)) process.loadEnvFile(config);
-if (hosted) process.env.TZ = 'Asia/Shanghai';
+process.env.TZ = 'Asia/Shanghai';
 const { authenticate, withSession, babyData, claimImport, fail, digest } = await import('./database.js');
 const { ask, reviewTurn } = await import('./agent.js');
 
@@ -235,7 +235,13 @@ async function chat(session, babyId, body) {
     records:existing.recordIds && baby.records.filter(r => existing.recordIds.includes(r.id)),
   };
   // Do not hold an open database transaction while waiting for the model.
-  const result = await ask(baby,threadId,text);
+  const result = await ask(baby,threadId,text,{read:(start,end) => session(async db => {
+    const {rows} = await db.query(`select data from baby_record.records
+      where baby_id=$1 and account_id=baby_record.owner_id()
+      and data->>'startAt' >= $2 and data->>'startAt' < $3
+      order by data->>'startAt',id`,[babyId,start+'T00:00',end+'T24:00']);
+    return rows.map(row=>row.data);
+  })});
   if (!result.reply?.trim()) fail(502,'小漪没有返回内容，请再试一次');
   return session(async db => {
     let record = null, records;

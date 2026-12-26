@@ -353,7 +353,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
 function activateBaby(baby) {
   cancelVoice();
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
-    selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, messages:[], retryTurn:null });
+    selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
   $('#chat-input').value = '';
@@ -488,6 +488,7 @@ function locateRecord(record) {
 function updateRecords(records) {
   const saved = records.at(-1);
   const ids = new Set(records.map(item => item.id));
+  state.growthWindow = null;
   if (saved.type === 'growth') state.growthMetric = saved.heightCm != null ? 'heightCm' : 'weightKg';
   state.records = state.records.filter(record => !ids.has(record.id)).concat(records);
   state.records.sort((a,b) => a.startAt.localeCompare(b.startAt) ||
@@ -499,6 +500,7 @@ async function removeRecord(id) {
   const baby = state.babyId;
   await write(babyPath()+'/records/'+id,{},'DELETE');
   if (baby !== state.babyId) return;
+  state.growthWindow = null;
   state.records = state.records.filter(record => record.id !== id);
   if (state.revealId === id) state.revealId = null;
   for (const turn of state.turns) {
@@ -591,6 +593,16 @@ function formatReply(content) {
   }
   while (i < lines.length) {
     const line = lines[i].trim();
+    const source = line.match(/^\[来源 · ([a-z0-9.-]+)\]\((https:\/\/[^\s()]+)\)$/i);
+    if (source) {
+      try {
+        const url = new URL(source[2]);
+        if (url.hostname === source[1] && !url.username && !url.password) {
+          blocks.push(`<a class="public-source" rel="noopener noreferrer" target="_blank" href="${escapeHtml(url.href)}">↗ 来源 · ${escapeHtml(url.hostname)}</a>`);
+          i++; continue;
+        }
+      } catch {}
+    }
     if (!line) { i++; continue; }
     const item = listItem.exec(lines[i]);
     if (item) {
@@ -739,7 +751,7 @@ async function sendMessage(raw) {
     const records = batch || (record ? [record] : []);
     savedTurn.recordIds = records.map(r => r.id);
     state.turns.push(savedTurn);
-    if (result.engine && result.engine !== 'growth') $('#agent-status').textContent = result.engine === 'deepseek' ? 'DeepSeek' : '本地解析';
+    if (result.engine) $('#agent-status').textContent = ({web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek'})[result.engine] || '本地解析';
     state.messages.pop();
     if (records.length) {
       locateRecord(records.at(-1));
@@ -1326,11 +1338,13 @@ function bindEvents() {
     const historyRow = event.target.closest('[data-growth-edit]');
     if (historyRow) openRecordDialog(historyRow.dataset.growthEdit);
     if (event.target.closest('[data-growth-view]')) {
+      state.growthWindow = null;
       switchView('analytics');
       $('#view-analytics').scrollTop = 0;
     }
     const metric = event.target.closest('[data-growth-metric]');
     if (metric) {
+      state.growthWindow = null;
       state.growthMetric = metric.dataset.growthMetric;
       renderGrowth();
     }

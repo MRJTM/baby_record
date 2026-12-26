@@ -1,5 +1,6 @@
 """Portrait regression with synthetic growth histories. No account or API writes."""
 import os
+from datetime import date
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -40,7 +41,8 @@ def check(page, sex, birth, measurements):
         if not points:
             continue
         expect(page.locator('[data-growth-metric="'+metric+'"] time')).to_have_text(points[-1][0])
-        expect(page.locator(".growth-median")).to_have_count(1 if sex else 0)
+        age = (date.fromisoformat(points[0][0])-date.fromisoformat(birth)).days
+        expect(page.locator(".growth-median")).to_have_count(1 if sex and age <= 1856 else 0)
         if not sex:
             expect(page.locator(".growth-info")).to_contain_text("性别")
         for width in (320, 375, 390, 430):
@@ -52,6 +54,37 @@ def check(page, sex, birth, measurements):
             assert page.evaluate("document.querySelector('#view-analytics').scrollWidth<=innerWidth")
         if os.getenv("GROWTH_SHOT") and sex == "女":
             page.screenshot(path=os.environ["GROWTH_SHOT"]+"-"+metric+".png")
+        if len(points)>1:
+            dates=page.locator(".growth-dates")
+            initial=dates.inner_text()
+            page.locator('[data-zoom="in"]').tap()
+            expect(dates).not_to_have_text(initial)
+            zoomed=dates.inner_text()
+            box=page.locator(".growth-plot").bounding_box()
+            x,y=box["x"]+box["width"]/2,box["y"]+box["height"]/2
+            page.mouse.move(x,y)
+            page.mouse.down()
+            page.mouse.move(x+64,y,steps=6)
+            page.mouse.up()
+            expect(dates).not_to_have_text(zoomed)
+            page.locator('[data-zoom="fit"]').tap()
+            expect(dates).to_have_text(initial)
+            if page.context.browser.browser_type.name == "chromium":
+                dev = page.context.new_cdp_session(page)
+                for gap in (30, 40, 60, 85, 115):
+                    dev.send("Input.dispatchTouchEvent", {
+                        "type": "touchStart" if gap == 30 else "touchMove",
+                        "touchPoints": [{"id": i, "x": x+offset, "y": y} for i, offset in enumerate((-gap, gap))],
+                    })
+                dev.send("Input.dispatchTouchEvent", {"type":"touchEnd","touchPoints":[]})
+                dev.detach()
+                expect(dates).not_to_have_text(initial)
+                page.locator('[data-zoom="fit"]').tap()
+                expect(dates).to_have_text(initial)
+            page.locator('.growth-rail input').first.press('ArrowRight')
+            expect(dates).not_to_have_text(initial)
+            page.locator('[data-zoom="fit"]').tap()
+            expect(page.locator(".growth-dot")).to_have_count(len(points))
 
 
 with sync_playwright() as pw:

@@ -33,7 +33,7 @@ test('空格响应只重试一次，排除无效历史和其他会话',async t =
 test('空白 reply 不采纳附带的记录，只使用完整的重试结果',async t => {
   const record = {type:'feeding',startAt:'2026-10-01T10:25:00',amountMl:95};
   const calls = model(t,JSON.stringify({reply:'\u200b \n',record:{amountMl:999}}),JSON.stringify({reply:' 已记下 ',record}));
-  assert.deepEqual(await ask(baby,'test','刚刚瓶喂95毫升'),{reply:'已记下',record,engine:'deepseek'});
+  assert.deepEqual(await ask(baby,'test','刚刚瓶喂95毫升',{now:new Date('2026-10-01T10:25:00+08:00')}),{reply:'已记下',record,engine:'deepseek'});
   assert.equal(calls.length,2);
 });
 
@@ -89,7 +89,7 @@ test('历史只带已保存的事件字段，不让模型模仿没有关联记�
   const records = [{id:'r',type:'feeding',startAt:'2026-10-01T10:25:00',amountMl:95,source:'agent'}];
   const turns = [{threadId:'test',question:'瓶喂95毫升',reply:'已保存',recordId:'r'},
     {threadId:'test',question:'刚才换了尿布',reply:'已记录这次换尿布'}];
-  const answer = await ask({...baby,records,turns},'test','今天喂了几次？');
+  const answer = await ask({...baby,records,turns},'test','请解释一下这里的内容？');
   assert.equal(answer.record,null);
   assert.equal(calls.length,1);
   const messages = calls[0].messages.filter(m => m.role === 'assistant').map(m => JSON.parse(m.content));

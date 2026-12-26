@@ -1,4 +1,5 @@
 import { growthMessage, growthTopic, latestGrowth } from './growth.js';
+import { calendar, ranges, runHarness } from './harness.js';
 
 const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || '';
 const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
@@ -25,8 +26,8 @@ function durationText(minutes, compact = false) {
   return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
 }
 
-function summaryFor(all) {
-  const records = all.filter(r => r.startAt.slice(0,10) === dayKey());
+function summaryFor(all, day) {
+  const records = all.filter(r => r.startAt.slice(0,10) === day);
   const feeds = records.filter((record) => record.type === 'feeding');
   const sleeps = records.filter((record) => record.type === 'sleep');
   return {
@@ -213,16 +214,40 @@ function parseAnswer(content, allowPlain) {
   return { reply, record:parsed?.record ?? null, engine:'deepseek' };
 }
 
-export async function ask(baby, thread, text) {
-  const measurement = growthMessage(text,baby);
+export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby.records}={}) {
+  const clock = calendar(now);
+  const deadline = Date.now()+39000;
+  async function toolCompletion(messages,tools) {
+    const remaining=deadline-Date.now();
+    if (!DEEPSEEK_API_KEY || remaining<500) throw new Error('Tool unavailable');
+    const response=await fetch('https://api.deepseek.com/chat/completions',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+DEEPSEEK_API_KEY},
+      body:JSON.stringify({model:DEEPSEEK_MODEL,thinking:{type:'disabled'},temperature:0.1,max_tokens:1200,
+        messages,...(tools.length?{tools}:{})}),signal:AbortSignal.timeout(Math.min(24000,remaining)),
+    });
+    if (!response.ok) throw new Error('Tool HTTP '+response.status);
+    const choice=(await response.json()).choices?.[0];
+    if (!choice?.message || !['stop','tool_calls'].includes(choice.finish_reason)) throw new Error('Tool response incomplete');
+    return choice.message;
+  }
+  const answer=await runHarness({baby,thread,text,clock,read,complete:toolCompletion});
+  if (answer) return answer;
+  const measurement = growthMessage(text,baby,now);
   if (measurement) return measurement;
   const growthQuestion = growthTopic(text);
-  const summary = summaryFor(baby.records);
+  const summary = summaryFor(baby.records,clock.today);
   if (growthQuestion) summary.latestGrowth = latestGrowth(baby.records);
-  const ageDays = Math.floor((Date.now() - new Date(baby.profile.birthDate+'T00:00:00'))/86400000) + 1;
-  const now = new Date();
+  const ageDays = (Date.parse(clock.today)-Date.parse(baby.profile.birthDate))/86400000+1;
   const intent = !growthQuestion && eventIntent(text);
-  const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply)).slice(-5);
+  const dates = ranges(text,clock);
+  const target = dates.length===1 && dates[0].start===dates[0].end ? dates[0].start : null;
+  if (intent && target && /昨天|昨日|昨晚|前天|前晚/.test(text)) {
+    const event = localEvent(text.replace(/昨天|昨日|前天/g,'').replace(/昨晚|前晚/g,'晚上'),new Date(target+'T'+clock.time));
+    if (event && parseChineseTimes(spokenNumbers(text)).length) {
+      return {record:event,reply:'已记下 **'+target+' '+event.startAt.slice(11,16)+'** 的活动。',engine:'records'};
+    }
+  }
+  const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply) && !t.reply.includes('[来源 · ')).slice(-5);
   const recordsById = new Map(baby.records.map(r => [r.id,r]));
   const messages = history.flatMap(t => {
     const saved = (t.recordIds || [t.recordId]).map(id => recordsById.get(id)).filter(Boolean);
@@ -232,14 +257,15 @@ export async function ask(baby, thread, text) {
       .filter(key => r[key] != null).map(key => [key,r[key]])));
     const payload = {record:events.at(-1) || null,reply};
     if (events.length > 1) payload.records = events;
-    return [{role:'user',content:t.question},{role:'assistant',content:JSON.stringify(payload)}];
+    const stamp=t.time ? '［历史消息 '+calendar(new Date(t.time)).today+'］' : '';
+    return [{role:'user',content:stamp+t.question},{role:'assistant',content:JSON.stringify(payload)}];
   });
   messages.push({ role: 'user', content: text });
   const unavailable = () => growthQuestion
     ? {reply:'可以在「分析」查看已测身高、体重和 WHO 生长曲线。单次测量无法判断生长是否正常。',record:null,engine:'growth'}
     : fallback(text,summary,now);
   if (!DEEPSEEK_API_KEY) return unavailable();
-  const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。当前本地时间：${now.toString()}。
+  const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。北京时间 ${clock.today} ${clock.time}，昨天 ${clock.yesterday}，前天 ${clock.before}。历史消息只用于理解指代，不用于计数。最后一条消息的日期为 ${target||'根据原话确定'}。
 宝宝资料：${JSON.stringify({ageDays, sex: baby.profile.sex})}。今日记录摘要：${JSON.stringify(summary)}。
 你的首要任务是帮助父母快速记录吃奶、睡眠、尿布等事件，并基于记录简明回答。
 身高体重测量由系统单独保存。关于生长的提问只回答，不新增记录。latestGrowth 包含各项最近的测量值和日期，heightCm 是厘米，weightKg 是千克。引导用户查看「分析」中的 WHO 生长曲线，不推测百分位或仅凭单次测量判断正常与否。
@@ -288,6 +314,7 @@ export async function ask(baby, thread, text) {
       if (!['feeding','diaper','sleep','other'].includes(r.type) || !validTime(r.startAt) ||
           (r.endAt != null && (!validTime(r.endAt) || Date.parse(r.endAt) < Date.parse(r.startAt)))) return null;
       if (notNew.test(text) || (question.test(text) && !writeRequest.test(text))) return null;
+      if (target && r.startAt.slice(0,10)!==target) return null;
       return answer;
     }
     // A model reply is not proof of a write. Give explicit events one more
