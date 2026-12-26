@@ -412,16 +412,61 @@ if (accountsChannel) accountsChannel.onmessage = () => location.reload();
 function bindMiSpeaker() {
   const open=$('#open-speaker'),dialog=$('#mi'),qr=$('#mi-qr'),devices=$('#mi-devices');
   const action=$('#mi-action'),stop=$('#mi-stop'),error=$('#mi .error'),info=$('#mi-status');
+  const change=$('#mi-switch'),badge=$('#mi-badge'),pair=$('#mi-pair'),title=$('#mi-pair-title');
+  const sync=$('#mi-sync'),names=$('#mi-names'),expiry=$('#mi-expiry');
   const path='/local-speaker';
-  let current,timer,countdown,version=0;
-  open.classList.remove('hidden');
+  let current,timer,countdown,version=0,pending,noticeTimer,bindingId;
+  // Share the in-flight account lookup with the sheet, never cache its QR or result.
+  function readStatus() {
+    const owner=state.user.id;
+    if (pending?.owner===owner) return pending.promise;
+    const promise=request(path).finally(()=>{if (pending?.promise===promise) pending=null;});
+    pending={owner,promise};
+    return promise;
+  }
+  function badgeState(stage) {
+    badge.dataset.state=stage;
+    badge.textContent=({loading:'检查中…',idle:'未配对',active:'已配对',unknown:'待确认',failed:'未配对'})[stage]||'配对中';
+  }
+  function showPair(data,success=false) {
+    const active=data.state==='active';
+    const baby=state.babies.find(b=>b.id===(data.baby||state.babyId));
+    const heading=({loading:'正在确认配对状态…',unknown:'暂时无法确认配对',active:'已配对',idle:'未配对',
+      failed:'配对未完成',choose:'已登录，待选音箱',scan:'等待扫码',other:'其他窗口正在配对'})[data.state]||'配对中…';
+    badgeState(data.state);
+    pair.dataset.state=data.state;
+    $('.mi-symbol use',pair).setAttribute('href',active?'#i-check':'#i-speaker');
+    const label=success?'配对成功':heading;
+    if (title.textContent!==label) title.textContent=label;
+    clearTimeout(noticeTimer);
+    if (success) {
+      dialog.scrollTop=0;
+      noticeTimer=setTimeout(()=>{title.textContent='已配对';},4000);
+    }
+    names.classList.toggle('hidden',!active);
+    names.textContent=active?data.devices.map(d=>d.name+(d.hardware && d.hardware!==d.name?' · '+d.hardware:'')).join('\n'):'';
+    const target=$('#mi-target');
+    target.classList.toggle('hidden',['unknown','loading','other'].includes(data.state));
+    target.textContent='记录到「'+(baby?.profile.name||'档案已变更')+'」'+
+      (active && data.baby!==state.babyId?'，当前查看的是「'+state.profile.name+'」':'');
+    sync.classList.toggle('hidden',!active);
+    const stale=data.checked && Date.now()-data.checked>90000;
+    sync.dataset.warn=String(!!(data.error||stale));
+    sync.textContent=data.error?'同步重试中':stale?'同步延迟':data.checked?'同步正常':'正在连接';
+    expiry.classList.toggle('hidden',!active);
+    expiry.textContent=active?'授权至 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。':'';
+    change.classList.toggle('hidden',!active);
+    stop.dataset.paired=String(active);
+  }
   function render(data) {
     clearInterval(countdown);
     const previous=current;
     current=data;
     const active=data.state==='active',scan=data.state==='scan',choose=data.state==='choose';
-    const baby=state.babies.find(b=>b.id===(data.baby||state.babyId));
-    $('#mi-target').textContent='记录到「'+(baby?.profile.name||'档案已变更')+'」';
+    showPair(data,active && data.id===bindingId);
+    if (data.state!=='loading') bindingId=null;
+    $('#mi-examples').textContent=data.supportsSleep?'宝宝刚刚喝奶了一百毫升\n宝宝刚才睡了一小时\n宝宝睡着了 · 宝宝醒了':'记录宝宝喝奶一百二十毫升';
+    $('#mi-scope').textContent=data.supportsSleep?'明确的宝宝瓶喂和睡眠陈述会自动记账。':'当前仅支持以「记录」开头、带奶量的瓶喂口令。';
     error.textContent=data.error||'';
     stop.classList.toggle('hidden',!data.id);
     stop.textContent=active?'解除绑定':'取消登录';
@@ -434,24 +479,22 @@ function bindMiSpeaker() {
     if (data.image && scan && qr.getAttribute('src')!==data.image) qr.src=data.image;
     if (!scan) qr.removeAttribute('src');
     devices.replaceChildren();
-    if (choose || active) for (const d of data.devices) {
+    if (choose) for (const d of data.devices) {
       const label=document.createElement('label');
-      if (choose) {
-        const box=document.createElement('input');
-        box.type='checkbox';
-        box.value=d.key;
-        label.append(box);
-      }
+      const box=document.createElement('input');
+      box.type='checkbox';
+      box.value=d.key;
+      label.append(box);
       label.append(document.createTextNode(d.name+(d.hardware===d.name?'':' · '+d.hardware)));
       devices.append(label);
     }
     if (active) {
       const clock=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
-      info.textContent=(data.checked?'上次检查 '+clock(data.checked):'已绑定，正在检查音箱连接…')+
-        (data.last?' · '+(data.last.summary||'已记 '+data.last.at.slice(11,16)+' 瓶喂 '+data.last.amount+' 毫升'):' · 等待新的喂奶或睡眠记录')+
-        '。授权到 '+new Date(data.until).toLocaleString('zh-CN',{hour12:false})+'。切换宝宝不会改变绑定。';
+      info.textContent=(data.checked?'上次检查 '+clock(data.checked):'正在检查音箱连接…')+
+        (data.last?'\n'+(data.last.summary||'已记 '+data.last.at.slice(11,16)+' 瓶喂 '+data.last.amount+' 毫升'):' · 等待新记录');
     } else {
       info.textContent=({
+        loading:'正在连接家庭 Mac…',
         idle:previous?.state==='scan'?'二维码已过期，点击下方按钮重新登录。':'请登录音箱所属的小米账号，再选择要同步的设备。先在「我的宝宝」里切换要接收记录的宝宝。',
         other:'同一账号正在其他窗口配置，请先在原窗口完成或取消。',
         starting:'正在获取登录二维码…',
@@ -479,25 +522,28 @@ function bindMiSpeaker() {
   async function refresh(operation) {
     clearTimeout(timer);
     const seq=++version;
-    if (operation || current.state==='idle') action.disabled=stop.disabled=true;
-    error.textContent='';
+    if (operation || current.state==='loading') action.disabled=stop.disabled=change.disabled=true;
+    if (operation) {pending=null;error.textContent='';}
     try {
-      const data=await (operation?operation():request(path));
+      const data=await (operation?operation():readStatus());
       if (seq===version && dialog.open) render(data);
     } catch(e) {
       if (seq!==version || !dialog.open) return;
+      clearInterval(countdown);
+      showPair({state:'unknown'});
+      action.classList.add('hidden');
+      stop.classList.add('hidden');
       error.textContent=e.message;
       info.textContent='未能确认最新状态，正在重试…';
       timer=setTimeout(()=>refresh(),4500);
     } finally {
-      if (seq===version) action.disabled=stop.disabled=false;
+      if (seq===version) action.disabled=stop.disabled=change.disabled=false;
     }
   }
   open.onclick=()=>{
     $('#account').close();
     $('#mi-owner').textContent=state.user.username;
-    render({state:'idle'});
-    info.textContent='正在连接家庭 Mac…';
+    render({state:'loading'});
     dialog.showModal();
     dialog.scrollTop=0;
     refresh();
@@ -507,14 +553,32 @@ function bindMiSpeaker() {
   });
   dialog.addEventListener('close',()=>{
     version++;
+    pending=null;
+    clearTimeout(noticeTimer);
     clearInterval(countdown);
     clearTimeout(timer);
     qr.removeAttribute('src');
     devices.replaceChildren();
-    if (current?.id && ['scan','choose','failed','authorizing','listing','retryList'].includes(current.state) && !stop.disabled)
+    if (current?.id && current.id!==bindingId && ['scan','choose','failed','authorizing','listing','retryList'].includes(current.state) && !stop.disabled)
       write(path,{id:current.id},'DELETE').catch(()=>{});
     current=null;
   });
+  change.onclick=()=>{
+    if (current?.state!=='active') return;
+    const {id,baby}=current;
+    const target=state.babies.find(b=>b.id===baby);
+    if (!target) {error.textContent='宝宝档案有变化，请刷新页面。';return;}
+    if (!confirm('切换音箱需要先解除当前配对，再用米家重新扫码选择音箱。\n\n已有记录会保留，新音箱仍记录到「'+target.profile.name+'」。继续切换吗？')) return;
+    info.textContent='正在解除原配对并获取新二维码…';
+    refresh(async()=>{
+      const result=await write(path,{id},'DELETE');
+      if (result.state!=='idle') throw new Error('原配对尚未解除，请稍后再试。');
+      if (!dialog.open || current?.id!==id) return result;
+      render(result);
+      info.textContent='原音箱已解除配对，正在获取新二维码…';
+      return write(path,{baby,action:'login'});
+    });
+  };
   stop.onclick=()=>{
     if (current.state==='active' && !confirm('停止同步并清除本机小米登录？已保存的记录会保留。')) return;
     refresh(()=>write(path,{id:current.id},'DELETE'));
@@ -530,6 +594,8 @@ function bindMiSpeaker() {
     if (stage==='choose') {
       const keys=$$('input:checked',devices).map(el=>el.value);
       if (!keys.length) {error.textContent='请至少选择一台音箱';return;}
+      bindingId=id;
+      info.textContent='正在配对，请稍候…';
       return refresh(()=>write(path,{id,baby,action:'bind',devices:keys}));
     }
     clearInterval(countdown);
@@ -538,11 +604,17 @@ function bindMiSpeaker() {
     info.textContent='正在获取登录二维码…';
     refresh(()=>write(path,{id,baby:baby||state.babyId,action:'login'}));
   };
+  return async()=>{
+    const owner=state.user.id,seq=version;
+    badgeState('loading');
+    const stage=await readStatus().then(data=>data.state,()=>'unknown');
+    if (owner===state.user?.id && version===seq && $('#account').open) badgeState(stage);
+  };
 }
 
 
 function bindAccount() {
-  bindMiSpeaker();
+  const checkPairing=bindMiSpeaker();
   bindAvatar();
   $$('[data-install]').forEach(button => button.onclick = () => $('#install').showModal());
   $('#retry').onclick = () => loadData();
@@ -606,6 +678,7 @@ function bindAccount() {
     cancelVoice();
     $('#account .error').textContent = '';
     $('#account').showModal();
+    checkPairing();
   });
   $('#baby-list').onclick = async event => {
     const id = event.target.closest('[data-baby]')?.dataset.baby;

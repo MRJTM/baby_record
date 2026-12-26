@@ -8,10 +8,18 @@ with sync_playwright() as pw:
     for width in (320, 430):
         page = browser.new_page(viewport={'width': width, 'height': 932}, is_mobile=True,
                                 has_touch=True, service_workers='block', locale='zh-CN')
-        page.set_default_timeout(6000)
+        page.set_default_timeout(10000)
+        page.set_default_navigation_timeout(40000)
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.on('dialog', lambda d: d.accept())
+        confirmations = []
+        def confirm(d):
+            confirmations.append(d.message)
+            if len(confirmations)==1:
+                d.dismiss()
+            else:
+                d.accept()
+        page.on('dialog', confirm)
         baby = {'id':'b', 'profile':{'name':'音箱测试', 'birthDate':'2026-01-01'}}
         page.route('**/api/session*', lambda r: r.fulfill(json={
             'user':{'id':'u','username':'demo'},'babies':[baby],
@@ -35,14 +43,17 @@ with sync_playwright() as pw:
                     state.update(state='choose', devices=[{'key':'a','name':'卧室','hardware':'X8F'}])
                 else:
                     assert data['devices'] == ['a']
-                    state.update(state='active', until=1800000000000)
+                    state.update(state='active', until=1900000000000, checked=page_time)
             elif state['state'] == 'scan' and state['id']=='fresh':
                 state.update(state='retryList')
             r.fulfill(json=state)
         page.route('**/api/local-speaker', speaker)
-        page.goto(url)
+        page.goto(url, wait_until='domcontentloaded')
+        page_time=page.evaluate('Date.now()')
         page.locator('[data-account]:visible').first.click()
+        expect(page.locator('#mi-badge')).to_have_text('未配对')
         page.click('#open-speaker')
+        expect(page.locator('#mi-pair-title')).to_have_text('未配对')
         expect(page.locator('#mi-target')).to_contain_text('音箱测试')
         page.click('#mi-action')
         expect(page.locator('#mi-qr')).to_be_visible()
@@ -51,9 +62,25 @@ with sync_playwright() as pw:
         expect(page.locator('#mi-qr')).to_have_attribute('src','/icon-512.png')
         page.get_by_role('button',name='重新获取音箱').click()
         page.check('#mi-devices input')
+        expect(page.locator('#mi-pair-title')).to_have_text('已登录，待选音箱')
         page.click('#mi-action')
+        expect(page.locator('#mi-pair-title')).to_have_text('配对成功')
+        expect(page.locator('#mi-names')).to_contain_text('卧室 · X8F')
+        expect(page.locator('#mi-sync')).to_have_text('同步正常')
         expect(page.locator('#mi-stop')).to_have_text('解除绑定')
         assert page.locator('#mi').evaluate('d=>d.scrollWidth<=d.clientWidth')
+        page.locator('#mi [data-close]').click()
+        page.locator('[data-account]:visible').first.click()
+        expect(page.locator('#mi-badge')).to_have_text('已配对')
+        state['error']='暂时无法读取音箱，正在重试。'
+        page.click('#open-speaker')
+        expect(page.locator('#mi-pair-title')).to_have_text('已配对')
+        expect(page.locator('#mi-sync')).to_have_text('同步重试中')
+        page.click('#mi-switch')
+        assert state['state']=='active' and '扫码' in confirmations[0]
+        page.click('#mi-switch')
+        expect(page.locator('#mi-qr')).to_be_visible()
+        assert state['state']=='scan'
         page.click('#mi-stop')
         expect(page.locator('#mi-action')).to_have_text('登录小米账号')
         page.locator('#mi [data-close]').click()

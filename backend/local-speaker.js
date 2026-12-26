@@ -59,11 +59,11 @@ export function createBridge(withGrant,normalize,cloud=mi,interval=2000) {
     link.expiry.unref();
   }
   function status(link,key) {
-    if (!link) return {state:'idle'};
+    if (!link) return {state:'idle',supportsSleep:true};
     if (!link.scope && link.key!==key) return {state:'other'};
     const {id,state,baby,until,checked,last,error}=link;
     const devices=(link.devices||[]).map(({name,key,hardware})=>({name,key,hardware}));
-    return {id,state,baby,until,checked,last,error,devices,image:link.image};
+    return {id,state,baby,until,checked,last,error,devices,image:link.image,supportsSleep:true};
   }
   async function poll(link) {
     const {signal}=link.controller;

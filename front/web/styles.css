@@ -694,7 +694,26 @@ button:disabled { opacity:.55; cursor:wait; }
 .birth-label { display:block; font-size:12px; font-weight:400; color:var(--muted); margin-top:4px; }
 #open-library,#open-speaker,#mi .button { width:100%; margin-bottom:10px; }
 #mi-qr { display:block; margin:12px auto 0; max-width:100%; height:auto; border-radius:14px; }
-#mi-target { font-weight:700; overflow-wrap:anywhere; }
+#open-speaker { justify-content:flex-start; gap:6px; padding:0 13px; }
+#open-speaker svg:first-child { color:var(--pink-deep); width:19px; height:19px; }
+#mi-badge,#mi-sync { margin-left:auto; padding:4px 9px; font-size:12px; line-height:1.4; font-weight:600; border-radius:99px; background:var(--canvas); color:#78686f; white-space:nowrap; }
+#mi-badge[data-state="active"],#mi-sync { color:#176950; background:#d9f2e7; }
+#mi-badge[data-state="unknown"],#mi-sync[data-warn="true"] { background:var(--amber-soft); color:#895214; }
+#mi-pair { padding:16px; border-radius:18px; background:var(--canvas); color:#69585f; overflow-wrap:anywhere; }
+.mi-pair-heading { display:flex; align-items:center; gap:9px; }
+.mi-symbol { display:grid; place-items:center; color:#76666d; background:#fff; width:32px; height:32px; border-radius:50%; flex:none; }
+#mi-pair-title { font-size:17px; }
+#mi-pair[data-state="active"] { background:#ecf9f3; color:#176950; }
+#mi-pair[data-state="active"] .mi-symbol { background:#268666; color:white; }
+#mi-pair[data-state="active"] svg { stroke-width:2.7; }
+#mi-names { font-size:16px; font-weight:650; margin-top:12px; color:var(--ink); line-height:1.45; white-space:pre-line; }
+#mi-target { margin-top:6px; font-size:14px; line-height:1.55; }
+#mi-status { color:#69585f; margin-top:14px; white-space:pre-line; }
+#mi-examples { white-space:pre-line; color:#69585f; }
+#mi .error:empty + #mi-action { margin-top:16px; }
+#mi .error:not(:empty) { margin-bottom:12px; }
+#mi .button:disabled { cursor:wait; opacity:.65; }
+#mi #mi-stop[data-paired="true"] { border:0; min-height:38px; font-weight:500; color:#ac4158; }
 #mi-devices label { display:flex; align-items:center; gap:12px; background:#f3f8f6; padding:14px; margin-top:10px; border-radius:14px; overflow-wrap:anywhere; }
 #mi-devices input { width:20px; height:20px; flex:none; accent-color:var(--green); }
 .mi-info { padding:14px; background:#f8f6f0; font-size:14px; border-radius:15px; margin-top:6px; }
