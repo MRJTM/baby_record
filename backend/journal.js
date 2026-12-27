@@ -1,12 +1,12 @@
 // The caller supplies records for one authorized baby only. Narrative entries
 // retain the parent’s words. Never use model-generated measurements or dates.
-import { ranges } from './harness.js';
+import { doseFrom, vaccineTopic, vaccineDetails, vaccineTitle, vaccineMatches, vaccinePrompt } from './vaccine.js';
+import { calendar, ranges } from './harness.js';
 
 export const journalTypes = ['vaccine','checkup','other'];
 const titles = {vaccine:'疫苗接种', checkup:'体检', other:'重要事项'};
 export const journalPrefix = '📒 ';
 const result = (reply,record=null) => ({engine:'records',reply:journalPrefix+reply,record});
-const vaccine = /疫苗|预防针|接种|卡介苗|五联|四联|百白破|麻腮风|脊灰|打.{0,6}(?:乙肝|甲肝|肺炎|水痘|流脑|轮状|流感)|打了?(?:什么|哪种|哪些|哪一|第几)针/;
 const checkup = /体检|儿保(?:检查|体检)?|健康检查|健康查体|满月检查|儿童保健检查/;
 const milestones = /翻身|抬头|坐稳|会坐|独坐|爬行|爬了|会爬|独站|站稳|走路|迈步|长牙|出牙|长.{0,4}颗牙|叫妈|叫爸|开口说|断奶|过敏|确诊|住院|出院|发烧|发热|湿疹|摔伤|受伤|手术|血型|安抚方式|小名|乳名|入园|入托|换奶粉|添加辅食|开始吃辅食/;
 const ask = /[?？]|谁|何处|什么|哪些|哪个|哪种|哪次|哪[天年月日一]|啥|怎么|怎样|如何|多少|何时|多久|哪儿|哪款|几岁|在哪|哪家|多大|第几天|哪首|记不记得|记过没|打没打|打过没|查一下|几点|几[号次针年月日时天斤]|何日|何种|几种|哪支|什么时候|吗|呢|是否|有没有|有没|记得|查询|查一?下|查查|列出|回顾|总结|告诉我|帮我看|正常不|能不能|该不该|为什么|多高|多重|第几|记过|有过|打过哪些|能否/;
@@ -88,18 +88,41 @@ export function canSaveNote(text) {
 
 const stamp = r=>r.startAt.slice(0,10)+(r.dateOnly?'':' '+r.startAt.slice(11,16));
 const compact = note=>normalize(note).replace(/(?:请)?(?:帮我)?(?:记录一下|记录|记一下|记一笔|补记)/g,'').replace(/[\s，。！？,!]/g,'');
-export function saveJournal(baby,text,clock,type,inheritedDay,source=normalize(text)) {
+// Project older notes on read. Never change ownership, IDs, timestamps or
+// the stored original, and don't promote a schedule or a question.
+export function legacyJournal(r) {
+  if (r.vaccineName || !r.note || !['other','vaccine'].includes(r.type)) return r;
+  if (r.type==='other' && (!canSaveNote(r.note) || !vaccineTopic(r.note) ||
+      !/打了|接种了|补种了|口服了|注射了|已接种|打完了/.test(r.note))) return r;
+  const details=vaccineDetails(r.note);
+  if (!details.length) return r;
+  return {...r,type:'vaccine',...(details.length===1 ? details[0] :
+    {vaccineName:details.map(vaccineTitle).join('、'),vaccineDose:null})};
+}
+
+export function saveJournal(baby,text,clock,type,inheritedDay,source=normalize(text),details) {
+  if (type==='other' && vaccineTopic(source)) type='vaccine';
   const when=timestamp(source,clock,baby.profile.birthDate,inheritedDay);
   if (!when) return result('没有保存。请核对日期和时间，每个事项注明一个日期，不能早于宝宝出生或晚于今天。');
-  const record={type,...when,endAt:when.startAt,note:text.trim()};
-  if (baby.records.some(r=>r.type===type && r.startAt.slice(0,10)===record.startAt.slice(0,10) && compact(r.note||'')===compact(record.note))) {
-    return result('当天已有相同内容，没有重复添加。');
+  const base={type,...when,endAt:when.startAt,note:text.trim()};
+  let records=[base];
+  if (type==='vaccine') {
+    const items=details || vaccineDetails(source);
+    if (!items.length || /或者|还是|忘了.*名字|不记得.*名字/.test(source)) return result(vaccinePrompt);
+    records=items.map(item=>({...base,...item}));
   }
-  return result('已保存 **'+titles[type]+'** · '+stamp(record)+(record.dateOnly?'（未提供具体时间）':'')+'。',record);
+  records=records.filter(record=>!baby.records.some(r=>r.type===type &&
+    r.startAt.slice(0,10)===record.startAt.slice(0,10) &&
+    (type==='vaccine' ? r.vaccineName===record.vaccineName && (r.vaccineDose||null)===record.vaccineDose :
+      compact(r.note||'')===compact(record.note))));
+  if (!records.length) return result('当天已有相同内容，没有重复添加。');
+  const title=type==='vaccine'?records.map(vaccineTitle).join('、'):titles[type];
+  const saved=result('已保存 **'+title+'** · '+stamp(base)+(base.dateOnly?'（未提供具体时间）':'')+'。',records.at(-1));
+  if (records.length>1) saved.records=records;
+  return saved;
 }
 
 const synonyms = [/安抚|哄睡|安静下来|不哭|止哭/,/最喜欢|偏好|最爱/,/小名|乳名/,/会坐|独坐|坐稳/,/翻身|翻过身/,/长牙|出牙|第一颗牙|第一颗乳牙|冒牙/,/过敏|过敏原/,/发热|发烧|体温/,/会爬|爬行|爬了/,/妈妈|爸爸|开口|喊妈|喊爸/,/迈步|走路|学步/];
-const vaccines = /乙肝|甲肝|卡介苗|五联|四联|百白破|麻腮风|脊灰|水痘|流脑|轮状|流感|肺炎|手足口|乙脑|麻疹|十三价|13价|EV71/gi;
 function relevant(text,note) {
   if (synonyms.some(re=>re.test(text)&&re.test(note))) return true;
   const words=text.replace(/宝宝|孩子|我们|我家|之前|以前|今天|昨天|上次|什么时候|哪天|哪个|什么|多少|第一次|有没有|记得|小漪|一下|时间|最近|记录|怎么|知道|重要|事情/g,' ');
@@ -107,7 +130,7 @@ function relevant(text,note) {
 }
 
 function lookup(baby,text,clock,type) {
-  let records=baby.records.filter(r=>(type?r.type===type:journalTypes.includes(r.type)) && r.note);
+  let records=baby.records.filter(r=>(type?r.type===type:journalTypes.includes(r.type)) && (r.note || r.vaccineName));
   const day=eventDay(text,clock);
   const month=text.match(/(?:(\d{4})年)?(\d{1,2})月(?!\d)/);
   const monthKey=month && (month[1] || clock.today.slice(0,4))+'-'+pad(month[2]);
@@ -117,10 +140,10 @@ function lookup(baby,text,clock,type) {
     const dose=text.match(/第([一二三四五六七八九1-9])(?:针|剂)/);
     if (dose) {
       const rank = digit=>Number(digit)||'零一二三四五六七八九'.indexOf(digit);
-      records=records.filter(r=>rank(r.note.match(/第([一二三四五六七八九1-9])(?:针|剂)/)?.[1])===rank(dose[1]));
+      records=records.filter(r=>rank((r.vaccineDose || (r.vaccineName?'':r.note)).match(/第([一二三四五六七八九1-9])(?:针|剂)/)?.[1])===rank(dose[1]));
     }
-    const terms=text.match(vaccines);
-    if (terms) records=records.filter(r=>terms.some(term=>r.note.toLowerCase().includes(term.toLowerCase())));
+    const terms=vaccineDetails(text);
+    records=records.filter(r=>vaccineMatches(r,terms));
   }
   if (type==='other' && !/所有|全部|重要事项|大事|里程碑|重要的事|其他记录/.test(text)) {
     records=records.filter(r=>relevant(text,r.note));
@@ -136,9 +159,9 @@ function summarize(records,text,type) {
   const show=first?records.slice(0,1):latest?records.slice(-1):records.slice(-12).reverse();
   const count=records.length;
   // One answer is limited to 6000 characters. Never cut a measurement mid-note.
-  while (show.length>1 && show.reduce((n,r)=>n+r.note.length+64,0)>5800) show.pop();
+  while (show.length>1 && show.reduce((n,r)=>n+(r.note?.length||0)+(r.vaccineName?.length||0)+80,0)>5800) show.pop();
   const heading=first?'最早一条':latest?'最近一条':'共 '+count+' 条'+(count>show.length?'，列出最近 '+show.length+' 条':'');
-  return result('**'+heading+'**\n'+show.map(r=>'- **'+stamp(r)+'** · '+titles[r.type]+'\n  '+r.note).join('\n'));
+  return result('**'+heading+'**\n'+show.map(r=>'- **'+stamp(r)+'** · '+(r.type==='vaccine' && r.vaccineName ? vaccineTitle(r) : titles[r.type]+'\n  '+r.note)).join('\n'));
 }
 
 // Handle personal events before the read-only image and growth pipelines.
@@ -146,11 +169,20 @@ function summarize(records,text,type) {
 export function journalMessage(baby,thread,raw,clock) {
   const text=normalize(raw);
   const last=baby.turns.findLast(t=>t.threadId===thread);
+  if (last?.reply===journalPrefix+vaccinePrompt && canSaveNote(text) &&
+      !/今天|昨天|前天|刚才|刚刚|[年月日号点时]|打了|接种了|体检/.test(text)) {
+    const details=vaccineDetails(text);
+    if (details.length && text.length<80) {
+      const originalClock=last.time ? calendar(new Date(last.time)) : clock;
+      if (details.length===1) details[0].vaccineDose ||= doseFrom(last.question);
+      return saveJournal(baby,last.question+'，'+raw,originalClock,'vaccine',undefined,normalize(last.question),details);
+    }
+  }
   const follow=last?.reply?.startsWith(journalPrefix) && /^(那|当时|那次|那天|上次|具体|还有|第几|几点|什么时候|结果|数据|打的|打了|身高|体重|头围).*?(呢|几[号点]|多少|什么|[?？])/.test(text)
     && !/喂|睡|换尿布|奶量/.test(text);
-  const subject=follow && !vaccine.test(text) && !checkup.test(text)
+  const subject=follow && !vaccineTopic(text) && !checkup.test(text)
     ? (last.reply.includes('体检') ? '体检' : last.reply.includes('疫苗接种') ? '疫苗' : last.question) : text;
-  const type=vaccine.test(subject)?'vaccine':checkup.test(subject)?'checkup':null;
+  const type=vaccineTopic(subject)?'vaccine':checkup.test(subject)?'checkup':null;
   const important=milestones.test(text) ||
     (/第一次|首次|学会|最喜欢|最爱/.test(text) && /宝宝|孩子|宝贝|小朋友|儿子|女儿/.test(text));
   const query=ask.test(text) || /^(?:帮我)?查|回忆|最近一次|最后一针|疫苗记录$|体检记录$|疫苗情况$|体检情况$|哪打的|列一下|查看|查过|查疫苗|查体检/.test(text)
@@ -161,7 +193,7 @@ export function journalMessage(baby,thread,raw,clock) {
   if (type && /下次|下一针|预约|何时去|时间表|接种表|接种证|接种本|计划表|安排/.test(text) && query) return null;
   if (query || follow) {
     if (type || follow) {
-      const previous=follow && !vaccine.test(text) && !checkup.test(text) && !eventDay(text,clock) ? last.question : '';
+      const previous=follow && !vaccineTopic(text) && !checkup.test(text) && !eventDay(text,clock) ? last.question : '';
       return lookup(baby,text+previous,clock,type || 'other');
     }
     if (/重要事项|里程碑|大事|重要的事|其他记录|重要记录/.test(text)) return lookup(baby,text,clock,null);
@@ -174,12 +206,12 @@ export function journalMessage(baby,thread,raw,clock) {
   if (!type && /第一次.{0,6}(?:瓶喂|亲喂|喂奶|换尿布|测量|身高|体重|睡觉)/.test(text)) return null;
   // A checkup note can include a doctor's future follow-up instruction.
   // It is part of the original note, never a second completed event.
-  const event=type?text.split(/[,。;](?:医生|大夫|儿保科)?(?:建议|嘱咐|要求|提醒|下个?月|下次|复查)/)[0]:text;
+  const event=type?text.split(/[,。;](?:医生|大夫|儿保科)?(?:建议|嘱咐|要求|提醒|下个?月|下次|下一针|复查)/)[0]:text;
   if (!canSaveNote(event) || /不要记|别记|不记录|不要保存|别保存/.test(text)) return result('没有新增记录。只保存宝宝已经发生、可以确认的事项。');
   if (type) {
     const batch=event===text && splitEvents(baby,raw,clock);
     if (batch) return batch;
-    const done=type==='vaccine' ? /打了|接种了|打完|接种完|打过|接种过|已接种|已打|打的|接种的|注射了|服用[了过]|口服了|接种|打.{1,10}(疫苗|针)|打卡介苗/.test(text)
+    const done=type==='vaccine' ? /补种|口服|吃了|喝了|打了|接种了|打完|接种完|打过|接种过|已接种|已打|打的|接种的|注射了|服用[了过]|口服了|接种|打.{1,10}(疫苗|针)|打卡介苗/.test(text)
       : /今日体检|今天体检|昨天体检|体检了|做了|体检完|体检过|去.{0,5}体检|做完|查体|检查了|体检(结果|数据|报告)|儿保(结果|检查)|身高|体重|头围|医生说|正常/.test(text);
     if (!done && !explicit.test(text) && !eventDay(event,clock)) return result('还没有保存。请告诉我宝宝实际接种或体检的日期和内容。');
     return saveJournal(baby,raw,clock,type,undefined,event);
@@ -196,7 +228,7 @@ function splitEvents(baby,raw,clock) {
   const pieces=raw.split(/(?<=[。；;，,\n])|(?=然后又|还打了|又打了|又做了|还做了)/);
   const groups=[];
   for (const piece of pieces) {
-    const type=vaccine.test(piece)?'vaccine':checkup.test(piece)?'checkup':null;
+    const type=vaccineTopic(piece)?'vaccine':checkup.test(piece)?'checkup':null;
     const previous=groups.at(-1);
     if (type && previous?.type && (type!==previous.type || /打了|接种了|做了|体检了/.test(piece))) {
       groups.push({type,text:piece});
@@ -216,9 +248,10 @@ function splitEvents(baby,raw,clock) {
     day=date || day || clock.today;
     if (!part.record) {
       if (part.reply.includes('没有重复添加')) continue;
+      if (part.reply===journalPrefix+vaccinePrompt) return result('这组还没有保存。请分别说明每次接种的疫苗名称和日期。');
       return result('没有保存。请分别说明各次接种或体检的日期和内容。');
     }
-    records.push(part.record);
+    records.push(...(part.records||[part.record]));
   }
   if (!records.length) return result('已有相同内容，没有重复添加。');
   return {...result('已保存以下事项，每张卡片可单独查看或撤销。',records.at(-1)),records};

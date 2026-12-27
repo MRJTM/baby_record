@@ -86,6 +86,8 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     const key = randomUUID();
     const saved = await talk(first,batch,key);
     assert.deepEqual(saved.records.map(r=>r.type),['vaccine','checkup']);
+    assert.equal(saved.records[0].vaccineName,'乙肝疫苗');
+    assert.equal((await talk(first,batch,key)).records[0].vaccineName,'乙肝疫苗');
     assert.equal(saved.records[0].startAt,'2026-10-12T09:30:00');
     assert.equal(saved.records[1].dateOnly,true);
     assert.deepEqual((await talk(first,batch,key)).recordIds,saved.recordIds);

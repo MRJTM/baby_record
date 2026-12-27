@@ -17,6 +17,7 @@ with sync_playwright() as pw:
         records=[item('vaccine','09:30','10月3日上午9点半，接种乙肝疫苗第二针'),
                  item('checkup','','体检结果，身高60cm，体重9斤，头围40cm，医生说发育正常。'),
                  item('other','14:12','第一次独立翻身 <img src=x>')]
+        records[0].update(vaccineName='乙肝疫苗',vaccineDose='第二针')
         def api(route):
             req=route.request
             if '/api/session' in req.url:
@@ -24,6 +25,9 @@ with sync_playwright() as pw:
                           recordId='other',recordIds=[r['id'] for r in records],time='2026-10-03T15:01:02')
                 current=dict(id='b',profile=profile,records=records,turns=[turn])
                 return route.fulfill(json=dict(user={'id':'u','username':'test'},babies=[current],current=current,model='test'))
+            if req.url.endswith('/records/vaccine') and req.method=='PUT':
+                records[0].update(req.post_data_json)
+                return route.fulfill(json=records[0])
             if req.url.endswith('/records/checkup') and req.method=='PUT':
                 records[1].update(req.post_data_json)
                 return route.fulfill(json=records[1])
@@ -34,6 +38,7 @@ with sync_playwright() as pw:
         loc=page.locator
         expect(loc('.journal-preview')).to_have_count(3)
         expect(loc('.journal-preview').first).to_contain_text('09:30')
+        expect(loc('.journal-preview strong').first).to_contain_text('乙肝疫苗 · 第二针')
         expect(loc('.journal-preview').nth(1)).to_contain_text('时间未填')
         expect(loc('.journal-preview img')).to_have_count(0)
         loc('[data-open-record="checkup"]').tap()
@@ -61,10 +66,19 @@ with sync_playwright() as pw:
                 page.screenshot(path=os.environ['JOURNAL_SHOT']+'-'+engine.name+'.png')
             loc('[data-edit-record="vaccine"]').tap()
             expect(loc('#field-start')).to_have_value('09:30')
-            expect(loc('#note-label')).to_contain_text('疫苗名称')
+            expect(loc('#field-vaccine-name')).to_have_value('乙肝疫苗')
+            expect(loc('#field-vaccine-dose')).to_have_value('第二针')
+            expect(loc('#field-vaccine-name')).to_be_visible()
             assert loc('#record-dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
             loc('#close-dialog').tap()
+        loc('[data-edit-record="vaccine"]').tap()
+        loc('#field-vaccine-name').fill('五联疫苗')
+        loc('#field-vaccine-dose').fill('第一针')
+        loc('#field-note').fill('')
+        loc('#record-form button[type=submit]').tap()
+        expect(loc('.record-row.vaccine h3')).to_have_text('五联疫苗 · 第一针')
         page.reload()
+        expect(loc('.journal-preview strong').first).to_contain_text('五联疫苗 · 第一针')
         expect(loc('.journal-preview').nth(1)).to_contain_text('41cm')
         assert not errors, errors
         print(engine.name,'PASS records, date-only, edit, reload, narrow layouts',flush=True)

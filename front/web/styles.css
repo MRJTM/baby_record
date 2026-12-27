@@ -731,3 +731,8 @@ button:disabled { opacity:.55; cursor:wait; }
   .record-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-top:12px; }
   .record-filters button { padding:6px 1px; }
 }
+
+#vaccine-fields { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,1fr); gap:10px; margin-top:16px; }
+#vaccine-fields .field, #vaccine-fields input { min-width:0; }
+.journal-preview strong, .journal .record-main h3 { overflow-wrap:anywhere; }
+.journal-preview span { white-space:nowrap; }

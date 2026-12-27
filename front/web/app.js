@@ -83,12 +83,16 @@ function summaryFor(date) {
 }
 
 const journalFields = {
-  vaccine: ['接种时间','疫苗名称与剂次','例如：乙肝疫苗第二针'],
+  vaccine: ['接种时间','接种备注（选填）','例如：接种地点、接种后情况'],
   checkup: ['体检时间','体检内容','可以填写身高、体重、头围和医生意见等'],
   other: ['发生时间','事项内容','例如：第一次独立翻身'],
 };
 const journalTime = record => record.dateOnly ? '时间未填' : formatTime(record.startAt);
 function recordDisplay(record) {
+  if (record.type==='vaccine') {
+    const title=[record.vaccineName || '疫苗接种（名称待补充）',record.vaccineDose].filter(Boolean).join(' · ');
+    return {title,value:'',subtitle:'',detail:record.note || '疫苗接种'};
+  }
   if (journalFields[record.type]) {
     return {title:record.type === 'other' ? '其他事项' : TYPE_META[record.type].name,
       value:'', subtitle:'', detail:record.note || '未填写详情'};
@@ -657,7 +661,7 @@ function recordCard(record) {
       <div class="parsed-record">
         <div class="parsed-record-head">${icon('check')}已整理并保存这条记录 <time>${escapeHtml(record.startAt.slice(0,10))}</time></div>
         ${journalFields[record.type] ? `
-          <div class="journal-preview"><strong>${TYPE_META[record.type].icon} ${recordDisplay(record).title}</strong>
+          <div class="journal-preview"><strong>${TYPE_META[record.type].icon} ${escapeHtml(recordDisplay(record).title)}</strong>
           <span>${journalTime(record)}</span><p>${escapeHtml(record.note || '')}</p></div>` : `
         <div class="parsed-record-grid">
           ${record.type === 'growth' ? `
@@ -898,9 +902,13 @@ function updateRecordForm() {
   $('#field-start').required = !journal;
   $('#field-start').parentElement.classList.toggle('full',!!journal);
   $('#note-label').textContent = journal ? journal[1] : '备注（选填）';
-  $('#field-note').required = !!journal;
+  const vaccine = type==='vaccine';
+  $('#vaccine-fields').classList.toggle('hidden',!vaccine);
+  $('#field-vaccine-name').disabled = $('#field-vaccine-dose').disabled = !vaccine;
+  $('#field-vaccine-name').required = vaccine;
+  $('#field-note').required = !!journal && !vaccine;
   $('#field-note').placeholder = journal ? journal[2] : '例如：吃完拍嗝，状态不错';
-  $('#field-note').rows = journal ? 4 : 2;
+  $('#field-note').rows = journal && !vaccine ? 4 : 2;
   $('#field-note').maxLength = journal ? 2000 : 500;
   $('#field-date').min = growth || journal ? state.profile.birthDate : '';
   $('#field-date').max = growth || journal ? dayKey() : '';
@@ -935,6 +943,8 @@ function openRecordDialog(id = null, turn = null, initialType = 'feeding') {
   $('#field-end').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
   $('#field-amount').value = record?.amountMl ?? '';
   $('#field-side').value = record?.side || 'both';
+  $('#field-vaccine-name').value = record?.vaccineName || '';
+  $('#field-vaccine-dose').value = record?.vaccineDose || '';
   $('#field-note').value = record?.note || '';
   setSegmented('#feeding-method', record?.feedingMethod || 'breast');
   setSegmented('#diaper-kind', record?.type==='diaper' ? record.diaperKind || '' : 'wet');
@@ -966,7 +976,11 @@ async function submitRecord(event) {
     record.dateOnly = !start;
     record.startAt = date+'T'+(start || '00:00')+':00';
     record.endAt = record.startAt;
-    if (!record.note) return $('#field-note').focus();
+    if (type==='vaccine') {
+      record.vaccineName = $('#field-vaccine-name').value.trim();
+      record.vaccineDose = $('#field-vaccine-dose').value.trim() || null;
+      if (!record.vaccineName) return $('#field-vaccine-name').focus();
+    } else if (!record.note) return $('#field-note').focus();
   }
   if (type === 'growth') {
     record.endAt = record.startAt;

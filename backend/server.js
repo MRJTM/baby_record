@@ -1,4 +1,5 @@
-import { journalTypes } from './journal.js';
+import { validVaccineName, vaccineDetails } from './vaccine.js';
+import { journalTypes, legacyJournal } from './journal.js';
 import { webSource } from '../deploy/web-files.mjs';
 import { growthError, currentBatchReply } from './growth.js';
 import { readFile } from 'node:fs/promises';
@@ -42,12 +43,19 @@ function normalizeRecord(input, existing = {}) {
   const value = (key) => Object.prototype.hasOwnProperty.call(input, key) ? input[key] : existing[key];
   if (journal) {
     const note = cleanText(value('note'),2000);
-    if (!note) fail(400,'请填写事项内容');
+    const extra={};
+    if (type==='vaccine') {
+      const inferred=value('vaccineName')===undefined ? vaccineDetails(note) : [];
+      const prior=inferred.length===1 ? inferred[0] : {};
+      extra.vaccineName=cleanText(value('vaccineName') ?? prior.vaccineName,81);
+      if (!validVaccineName(extra.vaccineName)) fail(400,'请填写具体的疫苗名称');
+      extra.vaccineDose=cleanText(value('vaccineDose') ?? prior.vaccineDose,20) || null;
+    } else if (!note) fail(400,'请填写事项内容');
     if (new Date(startAt)>new Date()) fail(400,'事项时间不能晚于现在');
     if (new Date(startAt).toLocaleDateString('sv-SE') !== startAt.slice(0,10) ||
         startAt.slice(0,10)>new Date().toLocaleDateString('sv-SE')) fail(400,'请核对事项日期');
     return {
-      id:existing.id || randomUUID(),type,startAt,endAt:startAt,note,
+      id:existing.id || randomUUID(),type,startAt,endAt:startAt,note,...extra,
       dateOnly:value('dateOnly')===true && startAt.slice(11,16)==='00:00',
       source:existing.source || input.source || 'manual',createdAt:existing.createdAt || now,updatedAt:now,
     };
@@ -173,6 +181,7 @@ function profile(input) {
 const recoveryId = turnId => 'recovered-' + turnId.toLowerCase();
 async function readBaby(db, id) {
   const baby = await babyData(db,id);
+  baby.records=baby.records.map(legacyJournal);
   await attachLibrary(db,baby);
   const ids = new Set(baby.records.map(r => r.id));
   // The original record_id remains a link for older clients. Each member of

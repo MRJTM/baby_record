@@ -99,3 +99,76 @@ test('模型可选择保存其他事项，不能伪造原话或时间，也不�
   assert.equal(calls[1].tools,undefined);
   assert.ok(!(await run('不要保存宝宝喜欢蓝色')).record);
 });
+
+test('疫苗名称和剂次独立存储，简称、价数、分群、口服都能识别',async t=>{
+  const calls=stub(t,{});
+  for (const [text,name,dose=null] of [
+    ['刚才打了五联第二针','五联疫苗','第二针'],
+    ['昨天宝宝接种了13价肺炎疫苗第1剂','13价肺炎疫苗','第1剂'],
+    ['宝宝打了卡介苗','卡介苗'],
+    ['刚才口服了五价轮状病毒疫苗','五价轮状病毒疫苗'],
+    ['昨天接种了A群流脑疫苗第一针','A群流脑疫苗','第一针'],
+    ['刚才接种了森林脑炎疫苗','森林脑炎疫苗'],
+    ['昨天宝宝打了Hib','Hib疫苗'],
+    ['刚才接种了乙肝疫苗，下一针打五联','乙肝疫苗'],
+  ]) {
+    const r=await run(text);
+    assert.equal(r.record?.type,'vaccine',text);
+    assert.equal(r.record.vaccineName,name,text);
+    assert.equal(r.record.vaccineDose,dose,text);
+    assert.ok(r.reply.includes(name));
+    assert.equal(r.records,undefined);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('多种疫苗分别建卡，查询以编辑后的疫苗名称与剂次为准',async t=>{
+  stub(t,{});
+  const r=await run('昨天上午9点半打了五联第一针和13价肺炎疫苗第二针');
+  assert.deepEqual(r.records.map(x=>[x.type,x.vaccineName,x.vaccineDose,x.startAt]),[
+    ['vaccine','五联疫苗','第一针','2026-12-26T09:30:00'],
+    ['vaccine','13价肺炎疫苗','第二针','2026-12-26T09:30:00']]);
+  const answer=await run('十三价肺炎疫苗第2剂是哪天打的？',r.records);
+  assert.match(answer.reply,/13价肺炎疫苗 · 第二针/);
+  assert.doesNotMatch(answer.reply,/五联/);
+  for (const q of ['所有疫苗记录','之前的疫苗有哪些？','宝宝打过哪些疫苗？']) {
+    const all=await run(q,r.records);
+    assert.match(all.reply,/共 2 条/,q);
+    assert.match(all.reply,/五联疫苗/,q);
+    assert.match(all.reply,/13价肺炎疫苗/,q);
+    assert.equal(all.record,null);
+  }
+  const edited={...r.records[0],vaccineName:'百白破疫苗',vaccineDose:'第三针'};
+  assert.doesNotMatch((await run('五联疫苗哪天打的？',[edited])).reply,/2026-12/);
+  assert.match((await run('上次打了什么疫苗？',[edited])).reply,/百白破疫苗 · 第三针/);
+});
+
+test('未提供疫苗名字时先追问，跨午夜补充名称继承原接种时间和剂次',async t=>{
+  stub(t,{});
+  const question='宝宝昨天下午3点半打了第二针疫苗';
+  const prompt=await run(question);
+  assert.equal(prompt.record,null);
+  assert.match(prompt.reply,/请告诉我/);
+  const turns=[{threadId:'new',question,reply:prompt.reply,time:'2026-12-26T10:00:00+08:00'}];
+  const saved=await run('是乙肝疫苗',[],turns);
+  assert.equal(saved.record.vaccineName,'乙肝疫苗');
+  assert.equal(saved.record.vaccineDose,'第二针');
+  assert.equal(saved.record.startAt,'2026-12-25T15:30:00');
+  assert.ok(!(await run('宝宝得了水痘',[],turns)).record);
+  assert.ok(!(await run('以前打了什么疫苗？',[],turns)).record);
+  assert.ok(!(await run('乙肝疫苗',[],[{...turns[0],threadId:'sibling'}])).record);
+});
+
+test('旧记录只读识别，不把患病、预约、否定或手工更正误作新的接种',async t=>{
+  const {legacyJournal}=await import('../journal.js');
+  const old={id:'old',type:'other',note:'昨天接种了乙肝疫苗第二针'};
+  assert.deepEqual(legacyJournal(old),{...old,type:'vaccine',vaccineName:'乙肝疫苗',vaccineDose:'第二针'});
+  assert.equal(old.type,'other');
+  const edited={...old,type:'vaccine',vaccineName:'五联疫苗'};
+  assert.equal(legacyJournal(edited),edited);
+  stub(t,{});
+  for (const text of ['今天宝宝得了流感，吃了药','还没打乙肝疫苗','明天接种五联','预约了水痘疫苗','宝宝今天打了其他疫苗','今天打了一种新的疫苗','昨天打了疫苗','昨天体检，得了肺炎']) {
+    assert.equal(legacyJournal({...old,note:text}).type,'other',text);
+    assert.notEqual((await run(text)).record?.type,'vaccine',text);
+  }
+});
