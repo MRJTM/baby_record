@@ -305,7 +305,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .dialog-handle { display: none; }
 .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; }
 .dialog-header h2 { font-size: 21px; }
-.record-type-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 22px; }
+.record-type-picker { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 22px; }
 .record-type-picker button { padding: 11px 5px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); font-size: 10px; }
 .record-type-picker button span { display: block; margin-bottom: 5px; font-size: 20px; }
 .record-type-picker button.active { border-color: #F4A9BB; color: var(--pink-deep); background: var(--pink-faint); font-weight: 700; }
@@ -712,4 +712,22 @@ button:disabled { opacity:.55; cursor:wait; }
  .birth-fields { grid-template-columns:minmax(0,1fr); }
  #image-detail .sheet { padding-inline:15px; }
  #image-detail .button { padding-inline:10px; }
+}
+
+/* 疫苗、体检与其他文字事项 */
+.journal-preview { display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px; margin-top:10px; font-size:14px; }
+.journal-preview span { color:var(--muted); font-size:12px; }
+.journal-preview p, .journal .record-main p { grid-column:1/-1; overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.6; font-size:13px; }
+.journal-preview p { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+.journal .record-value { display:none; }
+.record-row.checkup .record-type-icon { background:var(--green-soft); }
+.record-row.checkup .record-dot { background:var(--green); box-shadow:0 0 0 1px #addbcf; }
+.record-row.vaccine .record-type-icon { background:#eef4ff; }
+.record-row.vaccine .record-dot { background:#6791d5; box-shadow:0 0 0 1px #b5ccf1; }
+.journal .record-time strong { font-size:12px; }
+.record-type-picker button { display:flex; align-items:center; justify-content:center; gap:4px; min-height:44px; padding:7px 1px; font-size:13px; }
+.record-type-picker button span { margin:0; font-size:16px; }
+@media(max-width:700px) {
+  .record-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-top:12px; }
+  .record-filters button { padding:6px 1px; }
 }

@@ -316,7 +316,7 @@
       <section class="view view-records" id="view-records" aria-label="日常记录">
         <div class="records-page">
           <div class="page-intro">
-            <div><span class="section-kicker">每一天都有迹可循</span><h2>日常记录</h2><p>吃奶、睡觉、换尿布，补记和修改都很方便。</p></div>
+            <div><span class="section-kicker">每一天都有迹可循</span><h2>日常记录</h2><p>按日期查看宝宝的日常、接种和体检记录。</p></div>
             <button class="button primary" data-action="add-record"><svg><use href="#i-plus"></use></svg>新增记录</button>
           </div>
 
@@ -334,6 +334,8 @@
             <button data-filter="sleep">🌙 睡眠</button>
             <button data-filter="diaper">🧷 尿布</button>
             <button data-filter="growth">📏 生长</button>
+            <button data-filter="vaccine">💉 疫苗</button>
+            <button data-filter="checkup">🩺 体检</button>
             <button data-filter="other">📝 其他</button>
           </div>
           <div class="records-timeline" id="records-timeline"></div>
@@ -392,6 +394,8 @@
         <button type="button" data-type="sleep"><span>🌙</span>睡眠</button>
         <button type="button" data-type="diaper"><span>🧷</span>尿布</button>
         <button type="button" data-type="growth"><span>📏</span>生长</button>
+        <button type="button" data-type="vaccine"><span>💉</span>疫苗</button>
+        <button type="button" data-type="checkup"><span>🩺</span>体检</button>
         <button type="button" data-type="other"><span>📝</span>其他</button>
       </div>
       <div class="form-grid">
@@ -415,7 +419,7 @@
         </div>
       </div>
       <div class="field-block hidden" id="diaper-fields"><span class="field-label">尿布情况</span><div class="segmented" id="diaper-kind"><button type="button" data-value="">只记换尿布</button><button type="button" class="active" data-value="wet">小便</button><button type="button" data-value="dirty">大便</button><button type="button" data-value="mixed">都有</button></div></div>
-      <label class="field full note-field"><span>备注 <small>选填</small></span><textarea id="field-note" rows="2" placeholder="例如：吃完拍嗝，状态不错"></textarea></label>
+      <label class="field full note-field"><span id="note-label">备注（选填）</span><textarea id="field-note" rows="2" placeholder="例如：吃完拍嗝，状态不错"></textarea></label>
       <div class="dialog-actions"><button type="button" class="button danger-ghost hidden" id="delete-record"><svg><use href="#i-trash"></use></svg><span>删除</span></button><span class="action-spacer"></span><button type="button" class="button secondary" id="cancel-record">取消</button><button type="submit" class="button primary"><svg><use href="#i-check"></use></svg>保存记录</button></div>
     </form>
   </dialog>

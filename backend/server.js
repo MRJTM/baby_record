@@ -1,3 +1,4 @@
+import { journalTypes } from './journal.js';
 import { webSource } from '../deploy/web-files.mjs';
 import { growthError, currentBatchReply } from './growth.js';
 import { readFile } from 'node:fs/promises';
@@ -21,7 +22,7 @@ const HOST = '127.0.0.1';
 const invite = process.env.BABY_INVITE_CODE || '';
 if (hosted && invite.length < 12) throw new Error('必须配置家庭邀请码');
 const model = process.env.DEEPSEEK_API_KEY ? process.env.DEEPSEEK_MODEL || 'deepseek-flash' : null;
-const TYPES = new Set(['feeding','sleep','diaper','growth','other']);
+const TYPES = new Set(['feeding','sleep','diaper','growth',...journalTypes]);
 
 function cleanText(value, max = 500) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -33,11 +34,24 @@ function normalizeRecord(input, existing = {}) {
   if (!TYPES.has(type)) fail(400, '不支持的记录类型');
   const startAt = cleanText(input.startAt || existing.startAt, 30);
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(startAt)) fail(400, '请提供正确的开始时间');
-  const endAt = cleanText(input.endAt === undefined ? existing.endAt : input.endAt, 30) || null;
+  const journal = journalTypes.includes(type);
+  const endAt = journal ? startAt : cleanText(input.endAt === undefined ? existing.endAt : input.endAt, 30) || null;
   if (![startAt, endAt].every(x => !x || (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(x) && Number.isFinite(Date.parse(x)))) ||
       (endAt && new Date(endAt) < new Date(startAt))) fail(400, '记录时间无效');
   const now = new Date().toISOString();
   const value = (key) => Object.prototype.hasOwnProperty.call(input, key) ? input[key] : existing[key];
+  if (journal) {
+    const note = cleanText(value('note'),2000);
+    if (!note) fail(400,'请填写事项内容');
+    if (new Date(startAt)>new Date()) fail(400,'事项时间不能晚于现在');
+    if (new Date(startAt).toLocaleDateString('sv-SE') !== startAt.slice(0,10) ||
+        startAt.slice(0,10)>new Date().toLocaleDateString('sv-SE')) fail(400,'请核对事项日期');
+    return {
+      id:existing.id || randomUUID(),type,startAt,endAt:startAt,note,
+      dateOnly:value('dateOnly')===true && startAt.slice(11,16)==='00:00',
+      source:existing.source || input.source || 'manual',createdAt:existing.createdAt || now,updatedAt:now,
+    };
+  }
   if (type === 'growth') {
     const heightCm = value('heightCm') ?? null;
     const weightKg = value('weightKg') ?? null;
@@ -59,7 +73,7 @@ function normalizeRecord(input, existing = {}) {
     id: existing.id || randomUUID(),
     type,
     startAt,
-    endAt: endAt || (type === 'diaper' || type === 'other' || (type === 'feeding' && feedingMethod === 'bottle') ? startAt : null),
+    endAt: endAt || (type === 'diaper' || (type === 'feeding' && feedingMethod === 'bottle') ? startAt : null),
     feedingMethod: ['breast', 'bottle'].includes(feedingMethod) ? feedingMethod : null,
     amountMl: feedingMethod === 'breast' || amount === null || amount === '' || amount === undefined ? null : Math.max(0, Math.min(2000, Number(amount) || 0)),
     side: ['left', 'right', 'both'].includes(side) ? side : null,
@@ -180,9 +194,9 @@ async function readBaby(db, id) {
 }
 
 async function save(db, baby, input, id) {
-  if (input.type === 'growth') {
+  if (input.type === 'growth' || journalTypes.includes(input.type)) {
     const {rows:[profile]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1",[baby]);
-    if (!profile || String(input.startAt).slice(0,10) < profile.birth) fail(400,'测量日期不能早于宝宝的生日');
+    if (!profile || String(input.startAt).slice(0,10) < profile.birth) fail(400,'日期不能早于宝宝的生日');
   }
   if (id) {
     const {rows:[previous]} = await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id]);
@@ -209,7 +223,7 @@ async function save(db, baby, input, id) {
   return record;
 }
 
-async function chat(session, babyId, body) {
+export async function chat(session, babyId, body) {
   const now=new Date();
   const text = cleanText(body.text,2000);
   const { threadId, id } = body;
@@ -236,7 +250,7 @@ async function chat(session, babyId, body) {
       const {rows:[current]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1 for update",[babyId]);
       if (current?.birth !== baby.profile.birthDate) fail(409,'宝宝的出生日期已变化，请刷新后重试');
       records = result.records.map(item => {
-        if (item.type !== 'growth' || item.startAt.slice(0,10) < current.birth) fail(400,'请核对测量日期');
+        if (!['growth','vaccine','checkup'].includes(item.type) || item.startAt.slice(0,10) < current.birth) fail(400,'请核对记录类型和日期');
         return {...normalizeRecord({...item,source:'agent'}),chatTurnId:id.toLowerCase()};
       });
       await db.query(`insert into baby_record.records(baby_id,id,data)
@@ -354,4 +368,4 @@ export async function handler(req,res) {
     send(res,503,{error:'云端操作未确认，请刷新后重试'});
   }
 }
-if (!hosted) http.createServer(handler).listen(PORT,HOST,() => console.log('宝宝成长记已启动 http://'+HOST+':'+PORT));
+if (!hosted && import.meta.main) http.createServer(handler).listen(PORT,HOST,() => console.log('宝宝成长记已启动 http://'+HOST+':'+PORT));

@@ -77,6 +77,28 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     assert.deepEqual(await rows('select record_id from baby_record.chat_turns'),[{record_id:'one'}]);
     await rows('delete from baby_record.records where baby_id=$1',[first]);
     assert.deepEqual(await rows('select record_id from baby_record.chat_turns'),[{record_id:null}]);
+    // Drive the real chat transaction with the current test identity. All
+    // turns and notes below share the outer rollback, including multi-entry saves.
+    process.env.DEEPSEEK_API_KEY = '';
+    const {chat} = await import('../server.js');
+    const talk = (baby,text,id=randomUUID()) => chat(fn=>fn(db),baby,{text,id,threadId:randomUUID()});
+    const batch = '2026年10月12日上午九点半打了乙肝疫苗，2026年10月13号做了体检，身高60厘米，体重9斤，头围39厘米';
+    const key = randomUUID();
+    const saved = await talk(first,batch,key);
+    assert.deepEqual(saved.records.map(r=>r.type),['vaccine','checkup']);
+    assert.equal(saved.records[0].startAt,'2026-10-12T09:30:00');
+    assert.equal(saved.records[1].dateOnly,true);
+    assert.deepEqual((await talk(first,batch,key)).recordIds,saved.recordIds);
+    const milestone=await talk(first,'2026年10月20日宝宝第一次翻身了');
+    assert.equal(milestone.record.type,'other');
+    assert.match((await talk(first,'上次体检结果怎么样？')).reply,/头围39厘米/);
+    assert.match((await talk(first,'宝宝第一次翻身是哪天？')).reply,/2026-10-20/);
+    assert.match((await talk(first,'上次接种了什么疫苗？')).reply,/乙肝/);
+    assert.doesNotMatch((await talk(second,'上次接种了什么疫苗？')).reply,/乙肝/);
+    assert.equal((await rows('select id from baby_record.records where baby_id=$1',[first])).length,3);
+    await rows('delete from baby_record.records where baby_id=$1 and id=$2',[first,saved.records[0].id]);
+    assert.doesNotMatch((await talk(first,'上次接种了什么疫苗？')).reply,/乙肝/);
+    assert.match((await talk(first,'上次体检结果怎么样？')).reply,/头围39厘米/);
     await identify('');
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);
     assert.deepEqual(await rows('select * from baby_record.imports'),[]);

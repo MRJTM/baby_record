@@ -1,3 +1,4 @@
+import { journalMessage, recallNotes, canSaveNote, saveJournal, journalPrefix } from './journal.js';
 import { growthMessage, growthTopic, latestGrowth } from './growth.js';
 import { calendar, ranges, runHarness } from './harness.js';
 
@@ -225,6 +226,8 @@ function fallback(text, summary, now) {
 // A deleted entry also loses its link. Offer review only, never replay history.
 export function reviewTurn(turn) {
   if (turn.recordId || !turn.reply || turn.reply.startsWith(libraryPrefix)) return turn;
+  if (turn.reply.startsWith(journalPrefix)) return turn.reply.startsWith(journalPrefix+'已保存')
+    ? {...turn,reply:journalPrefix+'这条记录已删除。'} : turn;
   const unlinked = claimsWrite(turn.reply) && eventIntent(turn.question);
   if (!unlinked && !turn.reply.includes(needsReview)) return turn;
   let when = new Date(turn.time);
@@ -335,6 +338,12 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
     const {birthDate,birthTime}=baby.profile;
     return {engine:'profile',reply:'宝宝出生于 **'+birthDate+(birthTime?' '+birthTime:'')+'**。'+(birthTime?'':'还没有填写具体时间，可以在「编辑当前资料」里补充。')};
   }
+  if (!imageId && !picture.test(text)) {
+    const journal=journalMessage(baby,thread,text,clock);
+    if (journal) return journal;
+    const recalled=await recallNotes(baby,text,clock,toolCompletion);
+    if (recalled) return recalled;
+  }
   const doc=await libraryAnswer({baby,thread,text,clock,library,imageId,complete:toolCompletion});
   if (doc) return doc;
   const answer=await runHarness({baby,thread,text,clock,read,complete:toolCompletion});
@@ -354,7 +363,7 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
       return {record:event,reply:'已记下 **'+target+' '+event.startAt.slice(11,16)+'** 的活动。',engine:'records'};
     }
   }
-  const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply) && !t.reply.includes('[来源 · ') && !t.reply.startsWith(libraryPrefix)).slice(-5);
+  const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply) && !t.reply.includes('[来源 · ') && !t.reply.startsWith(libraryPrefix) && !t.reply.startsWith(journalPrefix)).slice(-5);
   const recordsById = new Map(baby.records.map(r => [r.id,r]));
   const messages = history.flatMap(t => {
     const saved = (t.recordIds || [t.recordId]).map(id => recordsById.get(id)).filter(Boolean);
@@ -375,6 +384,7 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
   const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。北京时间 ${clock.today} ${clock.time}，昨天 ${clock.yesterday}，前天 ${clock.before}。历史消息只用于理解指代，不用于计数。最后一条消息的日期为 ${target||'根据原话确定'}。
 宝宝资料：${JSON.stringify({ageDays, sex: baby.profile.sex})}。今日记录摘要：${JSON.stringify(summary)}。
 你的首要任务是帮助父母快速记录吃奶、睡眠、尿布等事件，并基于记录简明回答。
+当最后一句陈述了当前宝宝重要且值得长期回顾的新事实（发育变化、健康情况、特殊照护要求、重要经历、偏好等）且没有对应专用类型时，主动决定是否保存为 other。无需用户要求记录。用家长原话作 note，不推断诊断，不新增家长未说的信息。普通寒暄、泛泛评价、假设、否定、尚未发生的安排、他人的事情、提问或要求不记时，record 必须为 null。
 身高体重测量由系统单独保存。关于生长的提问只回答，不新增记录。latestGrowth 包含各项最近的测量值和日期，heightCm 是厘米，weightKg 是千克。引导用户查看「分析」中的 WHO 生长曲线，不推测百分位或仅凭单次测量判断正常与否。
 只输出一个合法 JSON 对象，外层不要代码围栏。先写 record，再写 reply。事件示例 {"record":{"type":"diaper","startAt":"${dateTimeFrom({hour:now.getHours(),minute:now.getMinutes()},now)}","endAt":null,"diaperKind":"wet"},"reply":"小便一次。"}。普通问答才使用 {"record":null,"reply":"对用户说的话"}。
 仅在 reply 字符串内使用简洁的 Markdown 排版，换行必须用 JSON 转义 \\n。第一句直接回答，关键结论用 **加粗**，最重要的数字或注意事项用 ==高亮==，不要整段强调。可在合适处用一两个贴切的表情，如 🍼、🌙。不输出 HTML。
@@ -388,6 +398,8 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
 
   const validTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value) && Number.isFinite(Date.parse(value));
   async function complete(structured) {
+    const remaining=deadline-Date.now();
+    if (remaining<500) return null;
     const instructions = !structured && intent
       ? system + '\n上一次提取未成功。请重新提取最后一句中的宝宝事件，返回含有 type 和 startAt 的 record 对象。信息不足时明确追问，不要声称已经保存。'
       : system;
@@ -405,7 +417,7 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
         max_tokens: 1500,
         ...(structured ? {response_format:{type:'json_object'}} : {}),
       }),
-      signal: AbortSignal.timeout(18000),
+      signal: AbortSignal.timeout(Math.min(18000,remaining)),
     });
     if (!response.ok) {
       throw new Error('DeepSeek HTTP '+response.status);
@@ -419,6 +431,10 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
       if (growthQuestion) return null;
       const r = answer.record;
       if (typeof r!=='object') return null;
+      if (r.type==='other') {
+        if (!canSaveNote(text) || intent && behavior.test(text) && !/第一次|学会|过敏|偏好/.test(text)) return null;
+        return saveJournal(baby,text,clock,'other');
+      }
       if (intent && defaultsToNow(text)) {
         const at=clock.today+'T'+clock.time;
         const changed=r.startAt!==at;
@@ -426,9 +442,9 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
         if (r.endAt!=null) r.endAt=r.type==='sleep' || r.feedingMethod==='breast'?null:at;
         if (changed && /[0-9]{1,2}[:：点]|几点|时间|何时/.test(answer.reply)) answer.reply='已按 **'+clock.time.slice(0,5)+'** 记录这次活动。';
       }
-      if (!['feeding','diaper','sleep','other'].includes(r.type) || !validTime(r.startAt) ||
+      if (!['feeding','diaper','sleep'].includes(r.type) || !validTime(r.startAt) ||
           (r.endAt != null && (!validTime(r.endAt) || Date.parse(r.endAt) < Date.parse(r.startAt)))) return null;
-      if (notNew.test(text) || (question.test(text) && !writeRequest.test(text))) return null;
+      if (/疫苗|接种|体检|儿保/.test(text) || notNew.test(text) || (question.test(text) && !writeRequest.test(text))) return null;
       if (target && r.startAt.slice(0,10)!==target) return null;
       return answer;
     }

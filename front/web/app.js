@@ -16,6 +16,8 @@ const TYPE_META = {
   sleep: { icon: '🌙', name: '睡眠' },
   diaper: { icon: '🧷', name: '尿布' },
   growth: { icon: '📏', name: '生长' },
+  vaccine: { icon: '💉', name: '疫苗接种' },
+  checkup: { icon: '🩺', name: '体检' },
   other: { icon: '📝', name: '其他' },
 };
 const state = {
@@ -80,7 +82,17 @@ function summaryFor(date) {
   };
 }
 
+const journalFields = {
+  vaccine: ['接种时间','疫苗名称与剂次','例如：乙肝疫苗第二针'],
+  checkup: ['体检时间','体检内容','可以填写身高、体重、头围和医生意见等'],
+  other: ['发生时间','事项内容','例如：第一次独立翻身'],
+};
+const journalTime = record => record.dateOnly ? '时间未填' : formatTime(record.startAt);
 function recordDisplay(record) {
+  if (journalFields[record.type]) {
+    return {title:record.type === 'other' ? '其他事项' : TYPE_META[record.type].name,
+      value:'', subtitle:'', detail:record.note || '未填写详情'};
+  }
   const duration = minutesOf(record);
   if (record.type === 'growth') {
     const height = record.heightCm == null ? '' : record.heightCm + ' cm';
@@ -506,7 +518,7 @@ async function removeRecord(id) {
     if (turn.recordId !== id && !turn.recordIds?.includes(id)) continue;
     turn.recordIds = (turn.recordIds || []).filter(key => key !== id);
     turn.recordId = turn.recordIds.at(-1) || null;
-    turn.reply = turn.recordId ? '已撤销部分测量，这组还保留 **'+turn.recordIds.length+' 条**记录。' : '这条记录已删除。';
+    turn.reply = turn.recordId ? '已撤销部分记录，这组还保留 **'+turn.recordIds.length+' 条**记录。' : '这条记录已删除。';
     const message = state.messages.find(m => m.turnId === turn.id);
     if (message) Object.assign(message,{recordIds:turn.recordIds,content:turn.reply});
   }
@@ -517,7 +529,7 @@ async function removeRecord(id) {
 /* ================= 视图切换 ================= */
 const VIEW_COPY = {
   agent: ['小漪助手', '一句话，记下宝宝的日常'],
-  records: ['日常记录', '每一个吃睡瞬间，都能补记和修改'],
+  records: ['日常记录', '按日期查看、补记和修改宝宝的日常'],
   analytics: ['数据分析', '从连续记录里看见宝宝的节奏'],
 };
 
@@ -644,6 +656,9 @@ function recordCard(record) {
   return `
       <div class="parsed-record">
         <div class="parsed-record-head">${icon('check')}已整理并保存这条记录 <time>${escapeHtml(record.startAt.slice(0,10))}</time></div>
+        ${journalFields[record.type] ? `
+          <div class="journal-preview"><strong>${TYPE_META[record.type].icon} ${recordDisplay(record).title}</strong>
+          <span>${journalTime(record)}</span><p>${escapeHtml(record.note || '')}</p></div>` : `
         <div class="parsed-record-grid">
           ${record.type === 'growth' ? `
           <div><small>${milestone ? '阶段' : '测量时间'}</small><strong>${milestone || formatTime(record.startAt)}</strong></div>
@@ -654,7 +669,7 @@ function recordCard(record) {
           ${record.type === 'diaper' ? '<div><small>次数</small><strong>1 次</strong></div>' : `
           <div><small>${record.type === 'feeding' && record.amountMl ? '奶量' : '时长'}</small><strong>${record.type === 'feeding' && record.amountMl ? `${record.amountMl} ml` : durationText(minutesOf(record), true)}</strong></div>`}
           `}
-        </div>
+        </div>`}
         <div class="parsed-record-actions"><button data-open-record="${escapeHtml(record.id)}">查看记录</button>${record.type === 'growth' ? '<button data-growth-view>生长曲线</button>' : ''}<button class="undo" data-undo-record="${escapeHtml(record.id)}">撤销这条</button></div>
       </div>`;
 }
@@ -800,7 +815,7 @@ function renderHomeRail() {
   $('#rhythm-count').textContent = `${todayRecords().length} 条记录`;
   $('#rhythm-list').innerHTML = recent.length ? recent.map((record) => {
     const display = recordDisplay(record);
-    return `<div class="rhythm-item"><span class="rhythm-time">${formatTime(record.startAt)}</span><span class="rhythm-icon">${TYPE_META[record.type]?.icon || '📝'}</span><div class="rhythm-copy"><strong>${escapeHtml(display.title)}</strong><small>${escapeHtml(display.value)}${record.note && record.type !== 'sleep' ? ` · ${escapeHtml(record.note)}` : ''}</small></div></div>`;
+    return `<div class="rhythm-item"><span class="rhythm-time">${journalTime(record)}</span><span class="rhythm-icon">${TYPE_META[record.type]?.icon || '📝'}</span><div class="rhythm-copy"><strong>${escapeHtml(display.title)}</strong><small>${escapeHtml(display.value)}${record.note && record.type !== 'sleep' ? escapeHtml((display.value?' · ':'')+record.note.slice(0,80)) : ''}</small></div></div>`;
   }).join('') : '<div class="rhythm-copy"><small>今天还没有记录</small></div>';
 }
 
@@ -836,8 +851,9 @@ function renderRecords() {
   }
   container.innerHTML = records.map((record) => {
     const display = recordDisplay(record);
-    return `<div class="record-row ${record.type}">
-      <div class="record-time"><strong>${growthStage(record) || formatTime(record.startAt)}</strong><small>${record.type === 'growth' ? '测量' : record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
+    const journal = journalFields[record.type];
+    return `<div class="record-row ${record.type}${journal?' journal':''}">
+      <div class="record-time"><strong>${journal ? journalTime(record) : growthStage(record) || formatTime(record.startAt)}</strong><small>${journal ? record.startAt.slice(5,10) : record.type === 'growth' ? '测量' : record.endAt ? formatTime(record.endAt) : '进行中'}</small></div>
       <div class="record-line"><span class="record-dot"></span></div>
       <button class="record-card" data-edit-record="${escapeHtml(record.id)}">
         <span class="record-type-icon">${TYPE_META[record.type]?.icon || '📝'}</span>
@@ -878,10 +894,18 @@ function updateRecordForm() {
   $('#field-height').disabled = $('#field-weight').disabled = !growth;
   $('#field-amount').disabled = type !== 'feeding';
   $('#growth-error').textContent = '';
-  $('#field-date').min = growth ? state.profile.birthDate : '';
-  $('#field-date').max = growth ? dayKey() : '';
-  $('#start-label').textContent = growth ? '测量时间' : '开始时间';
-  $('#end-field').classList.toggle('hidden', type === 'diaper' || growth);
+  const journal = journalFields[type];
+  $('#field-start').required = !journal;
+  $('#field-start').parentElement.classList.toggle('full',!!journal);
+  $('#note-label').textContent = journal ? journal[1] : '备注（选填）';
+  $('#field-note').required = !!journal;
+  $('#field-note').placeholder = journal ? journal[2] : '例如：吃完拍嗝，状态不错';
+  $('#field-note').rows = journal ? 4 : 2;
+  $('#field-note').maxLength = journal ? 2000 : 500;
+  $('#field-date').min = growth || journal ? state.profile.birthDate : '';
+  $('#field-date').max = growth || journal ? dayKey() : '';
+  $('#start-label').textContent = journal ? journal[0]+'（选填）' : growth ? '测量时间' : '开始时间';
+  $('#end-field').classList.toggle('hidden', type === 'diaper' || growth || !!journal);
   const method = segmentedValue('#feeding-method');
   $('#amount-field').classList.toggle('hidden', method !== 'bottle');
   $('#side-field').classList.toggle('hidden', method !== 'breast');
@@ -907,7 +931,7 @@ function openRecordDialog(id = null, turn = null, initialType = 'feeding') {
   $('#field-date').value = record ? record.startAt.slice(0, 10) : state.view === 'analytics' ? dayKey() : state.selectedDate;
   $('#field-height').value = record?.heightCm ?? '';
   $('#field-weight').value = record?.weightKg ?? '';
-  $('#field-start').value = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+  $('#field-start').value = record?.dateOnly ? '' : `${pad(start.getHours())}:${pad(start.getMinutes())}`;
   $('#field-end').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
   $('#field-amount').value = record?.amountMl ?? '';
   $('#field-side').value = record?.side || 'both';
@@ -938,6 +962,12 @@ async function submitRecord(event) {
     note: $('#field-note').value.trim(),
     source: existing?.source || 'manual',
   };
+  if (journalFields[type]) {
+    record.dateOnly = !start;
+    record.startAt = date+'T'+(start || '00:00')+':00';
+    record.endAt = record.startAt;
+    if (!record.note) return $('#field-note').focus();
+  }
   if (type === 'growth') {
     record.endAt = record.startAt;
     record.heightCm = $('#field-height').value === '' ? null : $('#field-height').valueAsNumber;
@@ -1108,7 +1138,7 @@ function bindEvents() {
   $$('[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
   document.addEventListener('click', (event) => {
     const add = event.target.closest('[data-action="add-record"]');
-    if (add) openRecordDialog(null,null,state.filter === 'growth' ? 'growth' : 'feeding');
+    if (add) openRecordDialog(null,null,state.filter === 'all' ? 'feeding' : state.filter);
     if (event.target.closest('[data-add-growth]')) openRecordDialog(null,null,'growth');
     const historyRow = event.target.closest('[data-growth-edit]');
     if (historyRow) openRecordDialog(historyRow.dataset.growthEdit);

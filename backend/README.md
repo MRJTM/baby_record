@@ -6,6 +6,8 @@
 
 启动本地服务后，可用装有 Playwright、WebKit 和 Chrome 的 Python 环境执行 `python3 tests/chat_ui.py`。通过模拟会话和消息接口验证手机输入、中文选词、发送、资料库、记录定位及布局，检查网页没有调用麦克风或请求识别模型。
 
+通过 `python3 tests/journal_ui.py` 验证疫苗、体检和文字事项的手机布局、日期精度和编辑。运行 `npm test` 时，`journal.test.js` 使用模拟模型，`db-isolation.test.js` 在回滚事务中覆盖多条保存、重试、跨会话追问、切换宝宝及撤销。新类型写入现有 records 表的 JSON 数据，无需增表。对于重要事项的改述查询，模型可从当前宝宝最近 40 条相关文字事项的片段中选择匹配项，服务端按编号返回原文。
+
 ## 配置
 
 - `.env` 为本机私有文件，配置项见 `.env.example`。已有配置时请保留原文件。
