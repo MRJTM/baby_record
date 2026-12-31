@@ -37,7 +37,7 @@ test('同一聊天里允许换一个游戏，不跨对话，不抢日常记录�
   const opts={baby:{...baby,turns:[{threadId:'a',question:'现在适合玩什么早教游戏？',reply:first.reply}]}};
   assert.doesNotMatch((await query('换一个',opts)).reply,/示范 (024|105)/);
   assert.equal(await query('换一个',{...opts,thread:'b'}),undefined);
-  for(const text of ['今天宝宝玩了追视游戏','记录一下，玩了10分钟','昨天打了疫苗','抬头发育异常怎么办','趴睡安全吗','今天喂了几次奶','宝宝今天第一次会抓握了']) {
+  for(const text of ['那宝宝最近睡得好吗','那我该怎么喂养','今天宝宝玩了追视游戏','记录一下，玩了10分钟','昨天打了疫苗','抬头发育异常怎么办','趴睡安全吗','今天喂了几次奶','宝宝今天第一次会抓握了']) {
     assert.equal(await query(text,opts),undefined,text);
   }
 });
