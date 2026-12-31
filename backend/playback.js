@@ -13,7 +13,7 @@ async function getClient(uid,oidc) {
   // Neither the assertion nor temporary secrets go into URLs, the DB or logs.
   const params=new URLSearchParams({Action:'AssumeRoleWithOIDC',Version:'2015-04-01',Format:'JSON',
     Timestamp:new Date().toISOString().replace(/\.\d+Z$/,'Z')});
-  const reply=await fetch('https://sts.ap-southeast-1.aliyuncs.com/?'+params, {
+  const reply=await fetch('https://sts.cn-hangzhou.aliyuncs.com/?'+params, {
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
     headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({
@@ -37,7 +37,7 @@ async function getClient(uid,oidc) {
       /fingerprint|certificat/i.test(result.Message)?'certificate':
       /connect|url|jwks/i.test(result.Message)?'discovery':'unknown';
     console.error('播放身份校验',mismatch+'.'+reason);
-    throw Object.assign(new Error('Playback unavailable'),{code:/^[a-zA-Z.]{1,64}$/.test(code)?code:'STS'});
+    throw Object.assign(new Error('Playback unavailable'),{reason,code:/^[a-zA-Z.]{1,64}$/.test(code)?code:'STS'});
   }
   const {AccessKeyId,AccessKeySecret,SecurityToken,Expiration}=result.Credentials;
   if (!SecurityToken || !AccessKeyId || !AccessKeySecret) throw new Error('Missing STS credentials');

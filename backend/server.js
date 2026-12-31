@@ -330,6 +330,8 @@ async function api(req,res,url) {
       return send(res,200,media);
     } catch (err) {
       if (err.status) throw err;
+      if (['provider','permission','certificate','discovery','unknown'].includes(err.reason))
+        res.setHeader('X-Playback-Status',err.reason);
       console.error('课程播放暂不可用',err.code || err.name);
       fail(503,'视频暂时无法加载，请稍后重试。上面的玩法仍可查看。');
     }
