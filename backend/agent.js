@@ -1,7 +1,8 @@
-import { lessonAnswer, lessonPrefix } from './lessons.js';
+import { lessonPrefix } from './lessons.js';
 import { journalMessage, recallNotes, canSaveNote, saveJournal, journalPrefix } from './journal.js';
-import { growthMessage, growthTopic, latestGrowth } from './growth.js';
-import { calendar, ranges, runHarness } from './harness.js';
+import { growthMessage, growthTopic } from './growth.js';
+import { coach, overview } from './coach.js';
+import { calendar, ranges, runHarness, createAssistant } from './harness.js';
 
 const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || '';
 const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
@@ -332,7 +333,16 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
     if (!choice?.message || !['stop','tool_calls'].includes(choice.finish_reason)) throw new Error('Tool response incomplete');
     return choice.message;
   }
-  const change=!imageId && diaperChange(text,now);
+  const context={baby,thread,text,clock,read,complete:toolCompletion,lessons};
+  const tools=createAssistant(context);
+  // Only app code can request a draft, retrieve private source documents or
+  // look up free-text notes. Never offer these handlers to a model tool call.
+  tools.add('diaper_draft',()=>diaperChange(text,now));
+  tools.add('journal',()=>journalMessage(baby,thread,text,clock));
+  tools.add('recall_notes',()=>recallNotes(baby,text,clock,toolCompletion));
+  tools.add('query_library',()=>libraryAnswer({...context,library,imageId}));
+  tools.add('growth_draft',()=>growthMessage(text,baby,now));
+  const change=!imageId && await tools.call('diaper_draft');
   if (change) return {engine:'records',record:change,reply:'已记录 '+diaperLabel(change)+'。'};
   if (!imageId && !picture.test(text) && !/身高|体重|身长|奶|喂|睡/.test(text) &&
       /出生.{0,6}(几点|几时|时间|时分|日期|什么时候|哪天|几号)|(什么时候|几点|几时|哪天|几号).{0,5}出生/.test(text)) {
@@ -340,22 +350,32 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
     return {engine:'profile',reply:'宝宝出生于 **'+birthDate+(birthTime?' '+birthTime:'')+'**。'+(birthTime?'':'还没有填写具体时间，可以在「编辑当前资料」里补充。')};
   }
   if (!imageId && !picture.test(text)) {
-    const lesson=await lessonAnswer({baby,thread,text,today:clock.today,load:lessons,complete:toolCompletion});
+    const lesson=await coach({...context,tools});
     if (lesson) return lesson;
-    const journal=journalMessage(baby,thread,text,clock);
+    const overviewAnswer=await overview(tools,text,clock);
+    if (overviewAnswer) return overviewAnswer;
+    const journal=await tools.call('journal');
     if (journal) return journal;
-    const recalled=await recallNotes(baby,text,clock,toolCompletion);
+    const recalled=await tools.call('recall_notes');
     if (recalled) return recalled;
   }
-  const doc=await libraryAnswer({baby,thread,text,clock,library,imageId,complete:toolCompletion});
+  const doc=await tools.call('query_library');
   if (doc) return doc;
-  const answer=await runHarness({baby,thread,text,clock,read,complete:toolCompletion});
+  const answer=await runHarness({...context,tools});
   if (answer) return answer;
-  const measurement = growthMessage(text,baby,now);
+  const measurement = await tools.call('growth_draft');
   if (measurement) return measurement;
+  tools.add('daily_draft_or_answer',()=>dailyAnswer({tools,baby,thread,text,clock,now,deadline}));
+  return tools.call('daily_draft_or_answer');
+}
+
+// Extract a candidate only. The chat transaction validates and persists it
+// once, after every model call and retry has completed.
+async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
   const growthQuestion = growthTopic(text);
-  const summary = summaryFor(baby.records,clock.today);
-  if (growthQuestion) summary.latestGrowth = latestGrowth(baby.records);
+  tools.add('today_summary',()=>summaryFor(baby.records,clock.today));
+  const summary = await tools.call('today_summary');
+  if (growthQuestion) summary.latestGrowth = await tools.call('latest_growth');
   const ageDays = (Date.parse(clock.today)-Date.parse(baby.profile.birthDate))/86400000+1;
   const intent = !growthQuestion && eventIntent(text);
   const dates = ranges(text,clock);

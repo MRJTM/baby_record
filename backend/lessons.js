@@ -82,10 +82,11 @@ async function semanticChoice(rows,q,complete) {
   } catch { return undefined; }
 }
 
-export async function lessonAnswer({baby,thread,text,today,load,complete}) {
+export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=false,pick}) {
   if (!load) return;
   const q=text.normalize('NFKC').replace(/\s/g,'');
-  if (avoid.test(q) || /\d+(毫升|ml|克|公斤)|喝了|喂了|睡了|打了|换了|今天第一次|学会了|已经会|刚才.{0,8}(做了|玩了|练了)/i.test(q)) return;
+  const intent=mixed ? q.replace(/(?:睡了|喂了|喝了)?(?:几次|多久|多少|几顿)/g,'') : q;
+  if (avoid.test(intent) || /\d+(毫升|ml|克|公斤)|喝了|喂了|睡了|打了|换了|今天第一次|学会了|已经会|刚才.{0,8}(做了|玩了|练了)/i.test(intent)) return;
   const turns=baby.turns?.filter(t=>t.threadId===thread) ?? [];
   const history=turns.filter(t=>t.reply?.startsWith(lessonPrefix));
   const prev=history.at(-1);
@@ -96,7 +97,7 @@ export async function lessonAnswer({baby,thread,text,today,load,complete}) {
     (standaloneMore || replay.test(q) || noProps.test(q) ||
       /^(那.{0,8}(个月|追视|听觉|视觉|语言|社交|认知|抓握|动作|抬头|趴|玩)|这个|第二个|第一个|具体|视频|能看|看一下|怎么做|可以不用)/.test(q));
   const lookup=/^(?:帮我)?(?:搜一下|查一下|打开|播放|找一下|看一下|我想看|想看)/.test(q);
-  const relevant=topic.test(q) || /(?:想|练|玩|教|提升|培养|视频|促进|锻炼|怎么|如何).{0,14}(?:趴趴|视觉|抬头|专注力|语言|发声|精细|手眼|触觉|沟通|眼神|听力|社交|音乐|表情|认知)|(?:听力|语言|精细|抬头|大动作|视觉|认知|注意力|趴趴|手眼).{0,9}(?:怎么|如何|视频|推荐|游戏)/.test(q) || /怎么.{0,6}玩|怎么.{0,5}练|如何.{0,6}练|怎么.{0,6}教/.test(q);
+  const relevant=topic.test(q) || /(?:爱看|爱笑|咿呀|咿咿|看着我|逗笑|对着我).*(?:回应|怎么陪|怎么逗)/.test(q) || /(?:想|练|玩|教|提升|培养|视频|促进|锻炼|怎么|如何).{0,14}(?:趴趴|视觉|抬头|专注力|语言|发声|精细|手眼|触觉|沟通|眼神|听力|社交|音乐|表情|认知)|(?:听力|语言|精细|抬头|大动作|视觉|认知|注意力|趴趴|手眼).{0,9}(?:怎么|如何|视频|推荐|游戏)/.test(q) || /怎么.{0,6}玩|怎么.{0,5}练|如何.{0,6}练|怎么.{0,6}教/.test(q);
   if (!follow && !lookup && (!relevant || (!asking.test(q) && !repeat && q.length>9))) return;
   if (!relevant && !follow && /记录|吃奶|奶量|睡眠|身高|体重|大便/.test(q)) return;
   if (!follow && /玩了|做了|练了|看了|今天会|完成了/.test(q) && !asking.test(q)) return;
@@ -156,8 +157,11 @@ export async function lessonAnswer({baby,thread,text,today,load,complete}) {
   if (!picked.length && !(inheritGoal && /互动|早教|亲子/.test(q)) && focus.test(query) && rows.some(r=>seen.has(r.lesson_no) && (rank(r,query)>0 || r.lesson_no===primary))) {
     return answer(intro+'\n\n这个方向暂时没有更多符合条件的新教程了。可以说“换个方向”，或者点名重看之前的示范。');
   }
+  if (!picked.length && pick && !repeat && !replay.test(q)) {
+    picked=await pick(choices,single?1:2);
+  }
   if (!picked.length && /(锻炼|提升|培养|训练|促进|学会|改善).{1,12}(能力|动作|发展)|协调|感觉统合|眼睛跟|牙牙学语|咿咿呀呀/.test(q)) {
-    const selected=await semanticChoice(choices,q,complete);
+    const selected=pick?undefined:await semanticChoice(choices,q,complete);
     if (selected) picked=[selected];
     else return answer(intro+'\n\n暂时没有匹配到这个目标的示范。可以试着问我追视、听声音、抓握、趴玩或面对面交流。');
   }
