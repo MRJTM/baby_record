@@ -38,6 +38,27 @@ const excluded=/气球|硬币|瓶盖|举高高|挂球|棉球|蹦蹦|食物|传�
 const fmt=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
 const answer=reply=>({engine:'lessons',reply:lessonPrefix+reply});
 function refs(reply) {return Array.from(reply.matchAll(/示范 (\d{3}) · /g),m=>m[1]);}
+// Use only references actually returned by this tool, within this baby's
+// current thread. Plain conversation and user-provided IDs are not recommendations.
+const more=/还有|换换|再多|有没有新|还可以玩|还可以怎么|还能够|再(?:来|给|换|推荐|找|教|介绍|分享|选|看看别)|换(?:一|个|些|两|几|种|别|其他|批|组|下|点)|别的|其他|其它|不一样|不同的|不要重复|别重复|继续|另外|看过了|玩过了/;
+const replay=/再(?:看|放|播放|讲|演示|说|听)(?!别的|其他|一些|点别的)|重(?:播|放|看|温)|刚才那个|刚才那两个|回看|重新播放/;
+// Short requests such as “再来俩” need the previous turn for their meaning.
+const shortMore=/^(?:请|麻烦|能不能|能|可以|帮我|那|能否|有没有|这两个|都|我|想|给我|还|再|换|不同|别的|其他|其它|继续|另外|不要重复|别重复|这些).{0,22}(?:教程|视频|示范|游戏|方法|活动|玩法|方向|推荐|点|些|个|种|条|组|批|吗|么|呢|吧|有|的|继续|换|重复|了|一遍|俩|其他|其它)[?!.。！]*$/;
+const noProps=/不用(?:任何)?(?:道具|玩具)|不要(?:道具|玩具)|没[有带]*(?:玩具|道具)|无道具|不需要(?:道具|玩具)|不想用/;
+const focus=/追视|追踪|视线|视觉|黑白|听觉|听力|听声|寻声|追听|触觉|精细|手部|抓握|抬头|趴|大运动|大动作|社交|对视|语言|沟通|发声|说话|认知|专注力|协调|绘本|音乐|儿歌|阅读|手指|表情|摇铃|躲猫猫/;
+const resetGoal=/换个方向|换个类型|其他方向|不同类型|别的能力|换个能力|其他方面|其他类型/;
+const withProps=/可以用|带玩具|有玩具也|用上道具/;
+function priorPreferences(history) {
+  let goal,free;
+  for (let i=history.length-1;i>=0;i--) {
+    const question=history[i].question || '';
+    if (goal===undefined && resetGoal.test(question)) goal='';
+    if (goal===undefined && focus.test(question)) goal=question;
+    if (free===undefined && (noProps.test(question) || withProps.test(question))) free=noProps.test(question);
+    if (!more.test(question) && !replay.test(question) && !/第[一二12]个|怎么做|具体/.test(question)) break;
+  }
+  return {goal,free};
+}
 function rank(row,q) {
   if (!row.guide) return 0;
   const words=row.guide.terms.filter(t=>q.includes(t));
@@ -65,20 +86,26 @@ export async function lessonAnswer({baby,thread,text,today,load,complete}) {
   if (!load) return;
   const q=text.normalize('NFKC').replace(/\s/g,'');
   if (avoid.test(q) || /\d+(毫升|ml|克|公斤)|喝了|喂了|睡了|打了|换了|今天第一次|学会了|已经会|刚才.{0,8}(做了|玩了|练了)/i.test(q)) return;
-  const prev=baby.turns?.filter(t=>t.threadId===thread).at(-1);
-  const follow=prev?.reply?.startsWith(lessonPrefix) &&
-    !/喂养|奶|尿|睡|便|身高|体重|记录|病|体温|发育|哪天/.test(q) &&
-    /^(再来|换一|还有(别的|其他|没有|吗|什么游戏)|那.{0,8}(个月|追视|听觉|视觉|语言|社交|认知|抓握|动作|抬头|趴|玩)|这个|第二个|第一个|具体|视频|能看|看一下|怎么做|继续|不想用|不要道具|不用道具|可以不用)/.test(q);
+  const turns=baby.turns?.filter(t=>t.threadId===thread) ?? [];
+  const history=turns.filter(t=>t.reply?.startsWith(lessonPrefix));
+  const prev=history.at(-1);
+  const repeat=more.test(q) && !replay.test(q);
+  const standaloneMore=repeat && (topic.test(q) || focus.test(q) || shortMore.test(q) || /^(继续|别的|其他|其它)[?!.。！]*$/.test(q));
+  const follow=!!prev && (prev===turns.at(-1) || topic.test(q)) &&
+    !/喂养|奶|尿|睡|便|身高|体重|记录|病|体温|发育|哪天|吃饭|饮食|营养|辅食|过敏|用药|补剂|维生素|洗澡/.test(q) &&
+    (standaloneMore || replay.test(q) || noProps.test(q) ||
+      /^(那.{0,8}(个月|追视|听觉|视觉|语言|社交|认知|抓握|动作|抬头|趴|玩)|这个|第二个|第一个|具体|视频|能看|看一下|怎么做|可以不用)/.test(q));
   const lookup=/^(?:帮我)?(?:搜一下|查一下|打开|播放|找一下|看一下|我想看|想看)/.test(q);
   const relevant=topic.test(q) || /(?:想|练|玩|教|提升|培养|视频|促进|锻炼|怎么|如何).{0,14}(?:趴趴|视觉|抬头|专注力|语言|发声|精细|手眼|触觉|沟通|眼神|听力|社交|音乐|表情|认知)|(?:听力|语言|精细|抬头|大动作|视觉|认知|注意力|趴趴|手眼).{0,9}(?:怎么|如何|视频|推荐|游戏)/.test(q) || /怎么.{0,6}玩|怎么.{0,5}练|如何.{0,6}练|怎么.{0,6}教/.test(q);
-  if (!follow && !lookup && (!relevant || (!asking.test(q) && q.length>9))) return;
+  if (!follow && !lookup && (!relevant || (!asking.test(q) && !repeat && q.length>9))) return;
   if (!relevant && !follow && /记录|吃奶|奶量|睡眠|身高|体重|大便/.test(q)) return;
   if (!follow && /玩了|做了|练了|看了|今天会|完成了/.test(q) && !asking.test(q)) return;
   const age=ageOn(baby.profile.birthDate,today);
   const explicit=/[0零][~～至到-][3三]个?月/.test(q) ? (age?.months<=3 ? undefined : 0) : requestedAge(q);
-  const repeat=follow && /再来|换一|还有|继续/.test(q);
+  const seen=new Set(history.flatMap(t=>refs(t.reply)));
   const previous=follow ? refs(prev.reply) : [];
-  const months=explicit ?? (follow ? requestedAge(prev.reply.split(' · ')[1] || '') : undefined) ?? age?.months;
+  const priorLabel=prev?.reply.split(' · ')[1] || '';
+  const months=explicit ?? (follow && priorLabel.startsWith('按你问的') ? requestedAge(priorLabel) : undefined) ?? age?.months;
   if (months==null || months<0) return answer('请先核对宝宝的出生日期，或告诉我想看几个月的互动游戏。');
   const label=explicit===undefined && months===age?.months ?
     '宝宝现在'+(months?months+'个月'+(age.days?age.days+'天':''):'出生'+age.days+'天') :
@@ -89,7 +116,7 @@ export async function lessonAnswer({baby,thread,text,today,load,complete}) {
   const rows=all.filter(r=>r.min_month<=months && months<=r.max_month);
   if (!rows.length) return answer(label+'。目前家庭课程只整理了 **0～3 个月** 的示范，暂时没有匹配这个月龄的视频。');
   const id=q.match(/第?(\d{1,3})(?:课|号视频)/)?.[1].padStart(3,'0');
-  const direct=rows.find(r=>id ? id===r.lesson_no : q.includes(r.title) &&
+  const direct=rows.find(r=>id ? id===r.lesson_no : !repeat && q.includes(r.title) &&
     (r.title!=='宝宝做什么' || lookup || q.includes('《')));
   if (id && !direct) return answer('没有找到这一课。可以说说想和宝宝玩什么，我再按能力查找。');
   if (direct && (excluded.test(direct.title) || ['007','018','022','023','029','036','041','044','063','084','091','097','117'].includes(direct.lesson_no))) {
@@ -98,38 +125,52 @@ export async function lessonAnswer({baby,thread,text,today,load,complete}) {
   const byId=n=>rows.find(r=>r.lesson_no===n);
   let picked=[];
   if (direct) picked=[direct];
-  if (follow && !relevant && !picked.length && /^(这个|视频|第一个|第二个|具体|看一下|能看|怎么做)/.test(q)) {
-    const row=byId(previous[q.includes('第二个')?1:0]);
-    if (row) picked=[row];
+  const referenced=follow && !repeat && /第[一二12]个|^这个|^具体|^怎么做|^看一下|^视频|^能看/.test(q);
+  if (!picked.length && follow && (referenced || replay.test(q))) {
+    const last=previous.length ? previous : refs(history.findLast(t=>refs(t.reply).length)?.reply || '');
+    const index=/第[二2]个/.test(q)?1:0;
+    picked=(/两个|一组|全部/.test(q)?last:[last[index]]).map(byId).filter(Boolean);
+    if (!picked.length) return answer('没找到你说的这条示范。可以告诉我课程名称或编号。');
   }
-  const free=/不用道具|不要道具|没[有带]*玩具|无道具|不需要玩具|不想用/.test(q);
-  const choices=rows.filter(r=>r.guide && (!repeat || !previous.includes(r.lesson_no)) &&
+  const prior=follow && repeat ? priorPreferences(history) : {};
+  const free=noProps.test(q) || (prior.free && !withProps.test(q));
+  const choices=rows.filter(r=>r.guide && !seen.has(r.lesson_no) &&
     (!free || ['001','002','006','009','012','017','020','025','026','030','031','032','045','046','050','060','070','071','075','076','080','083','085','094','096','100','101','105','107','120'].includes(r.lesson_no)));
-  const query=(repeat && !topic.test(q) ? prev.question+q : q).replace(/亲子互动|互动/g,'');
+  const inheritGoal=prior.goal && !focus.test(q) && !resetGoal.test(q);
+  const query=((inheritGoal ? prior.goal : '')+q)
+    .replace(/亲子互动|互动|亲子游戏|无道具|不用道具|没玩具/g,'').replace(/视觉追踪|视线追踪/g,'追视');
   const primary=[
-    [/无道具|不用道具|没玩具/,'070'],[/黑白/,'004'],[/滚球/,'049'],[/追视|追踪|视线|视觉/,'024'],[/听觉定位|寻声|追听|声源/,'076'],
+    [/黑白/,'004'],[/滚球/,'049'],[/追视|追踪|视线|视觉/,'024'],[/听觉定位|寻声|追听|声源/,'076'],
     [/听觉|听力/,'006'],[/精细运动|小手|手部/,'002'],[/握|抓东西/,'077'],[/抬头/,'083'],[/趴|大运动/,'043'],
     [/社交|对视/,'030'],[/语言|沟通|发声|说话/,'105']
   ].find(([pattern])=>pattern.test(query))?.[1];
+  const single=/(换|再来|再给我|再推荐|就要|推荐|给我)(?:一|1)?(?:个|种|节|条)(?!月)/.test(q);
+  const count=!single && (repeat || /几种|两个(?!月)|哪些|几个(?!月)|两种|两条|两节|一批|一组/.test(q)) ? 2 : 1;
   const ranked=choices.map(r=>[r,rank(r,query)+(r.lesson_no===primary?5:0)]).filter(([,s])=>s>0).sort((a,b)=>b[1]-a[1]);
-  if (!picked.length && ranked.length) picked=ranked.slice(0,/几种|两个(?!月)|哪些|几个(?!月)|两种/.test(q)?2:1).map(([r])=>r);
+  if (!picked.length && ranked.length) picked=ranked.slice(0,count).map(([r])=>r);
   if (!direct && /翻身|坐立|爬行|站立|走路|英语|识字|游泳|数学|拼音|识数/.test(q)) {
     return answer(intro+'\n\n这批课程里没有核对过的对应玩法，不建议按其他游戏的示范照做。');
+  }
+  if (!picked.length && !choices.length) return answer(intro+'\n\n当前条件下的互动教程都推荐过了。'+
+    (free?'可以换成能用玩具的游戏，或者说“再看上一个”。':'想复习的话，可以说“再看上一个”，也可以直接告诉我课程名。'));
+  if (!picked.length && !(inheritGoal && /互动|早教|亲子/.test(q)) && focus.test(query) && rows.some(r=>seen.has(r.lesson_no) && (rank(r,query)>0 || r.lesson_no===primary))) {
+    return answer(intro+'\n\n这个方向暂时没有更多符合条件的新教程了。可以说“换个方向”，或者点名重看之前的示范。');
   }
   if (!picked.length && /(锻炼|提升|培养|训练|促进|学会|改善).{1,12}(能力|动作|发展)|协调|感觉统合|眼睛跟|牙牙学语|咿咿呀呀/.test(q)) {
     const selected=await semanticChoice(choices,q,complete);
     if (selected) picked=[selected];
     else return answer(intro+'\n\n暂时没有匹配到这个目标的示范。可以试着问我追视、听声音、抓握、趴玩或面对面交流。');
   }
-  if (!picked.length && repeat) {
-    const alternatives=choices.filter(r=>previous.some(n=>byId(n)?.skill===r.skill));
-    if (alternatives.length) picked=[alternatives[0]];
-  }
   if (!picked.length) {
     const order=months===0 ? ['030','006','025','002'] : months===1 ? ['004','025','030','071'] :
       months===2 ? ['024','105','030','076'] : ['077','083','105','106'];
-    picked=order.map(n=>choices.find(r=>r.lesson_no===n)).filter(Boolean).slice(0,2);
-    if (!picked.length) picked=choices.slice(0,2);
+    // Preserve age-based priorities, then vary the activity within each pair.
+    const pool=[...new Set([...order.map(byId).filter(r=>choices.includes(r)),...choices])];
+    picked=[pool[0]];
+    if (!single) {
+      const second=pool.find(r=>r.skill!==pool[0].skill) ?? pool[1];
+      if (second) picked.push(second);
+    }
   }
   if (!picked.length) return answer('暂时没有匹配的玩法。');
   const blocks=picked.map(r=>{
@@ -140,6 +181,7 @@ export async function lessonAnswer({baby,thread,text,today,load,complete}) {
   });
   const why=/几月份|分阶段|不同月龄|每个月|几个月到|各月龄|月龄段|0[~～至到-]3/.test(q) && !direct ?
     '这一组课程适用于 0～3 个月。刚开始可以看脸、听人声。愿意盯着看时再试慢慢追视，开始主动伸手时再试触摸或抓握。按宝宝的反应来，不用按月打卡。\n\n' :
+    repeat && follow ? (picked.length>1?'再试试这两个新玩法。':'再试试这个新玩法。') :
     picked.length>1?'挑一个宝宝感兴趣的游戏就好。':'';
   return answer(intro+'\n\n'+why+'清醒、放松时再玩，转开脸或烦躁就停。视频给大人看。\n\n'+blocks.join('\n\n'));
 }

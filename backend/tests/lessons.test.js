@@ -64,3 +64,57 @@ test('按课程白名单取媒体，短时签名不带目录控制，拒绝无�
   assert.equal(r.start,37);
   assert.deepEqual(keys,['assets/024-1.webp','assets/024-2.webp','videos/024.mp4'].map(path=>'youzao/0-3m/v1/'+path));
 });
+
+const numbers=reply=>[...reply.matchAll(/示范 (\d{3}) · /g)].map(m=>m[1]);
+function conversation(catalog) {
+  const profile={...baby,turns:[]};
+  return async (text,thread='a')=>{
+    const result=await query(text,{baby:profile,thread,load:async()=>catalog});
+    profile.turns.push({threadId:thread,question:text,reply:result?.reply??'普通聊天'});
+    return result?.reply;
+  };
+}
+test('连续换课排除本对话全部已推荐项，直到用完，并允许指定重播',async()=>{
+  const talk=conversation(await load());
+  const seen=[];
+  for(const q of ['现在适合跟宝宝玩什么早教游戏？','还有别的互动教程吗？','还有别的互动教程吗？']) {
+    const ids=numbers(await talk(q));
+    assert.ok(ids.length);
+    seen.push(...ids);
+  }
+  assert.equal(seen.length,5);
+  assert.equal(new Set(seen).size,5);
+  const end=await talk('再推荐两个');
+  assert.match(end,/没有更多|都推荐过/);
+  assert.deepEqual(numbers(await talk('换一批')),[]);
+  assert.deepEqual(numbers(await talk('再播放第024课')),['024']);
+  assert.deepEqual(numbers(await talk('现在适合跟宝宝玩什么早教游戏？','b')),['024','105']);
+});
+test('换一批和同义问法保留月龄与目标，明确换目标时改选新类别',async()=>{
+  const rows=await load();
+  const extra=['004','009','049','054','069','014','015'].map(n=>({...rows[0],title:'跟着看'+n,lesson_no:n}));
+  const talk=conversation([...rows,...extra]);
+  const seen=[];
+  for (const q of ['一个月宝宝怎么练追视？','还有其他互动教程吗','换一批','有没有别的？','再来一个']) {
+    const reply=await talk(q);
+    assert.match(reply,/1个月/);
+    const ids=numbers(reply);
+    assert.ok(ids.length && ids.every(n=>[...extra.map(r=>r.lesson_no),'024'].includes(n) && !seen.includes(n)));
+    seen.push(...ids);
+  }
+  assert.equal(seen.length,8);
+  assert.match(await talk('再来一个追视游戏'),/没有更多/);
+  assert.deepEqual(numbers(await talk('那语言呢？')),['105']);
+});
+test('插入其他话题后，仅明确的教程问题恢复推荐，复述首问也要去重',async()=>{
+  const talk=conversation(await load());
+  const first=await talk('今天玩什么？');
+  assert.deepEqual(numbers(await talk('第二个怎么玩？')),numbers(first).slice(1));
+  assert.equal(await talk('今天奶量多少？'),undefined);
+  assert.equal(await talk('还有吗？'),undefined);
+  assert.equal(await talk('还有别的疫苗吗？'),undefined);
+  const more=await talk('能再推荐一些不同的互动游戏吗？');
+  assert.equal(numbers(more).length,2);
+  assert.ok(numbers(more).every(n=>!numbers(first).includes(n)));
+  assert.deepEqual(numbers(await talk('今天玩什么？')),['077']);
+});
