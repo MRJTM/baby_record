@@ -11,10 +11,12 @@ async function getClient(uid,oidc) {
   if (cached?.uid===uid && cached.until>Date.now()) return cached.client;
   // STS verifies the Vercel issuer, audience and production project subject.
   // Neither the assertion nor temporary secrets go into URLs, the DB or logs.
-  const reply=await fetch('https://sts.ap-southeast-1.aliyuncs.com/', {
+  const params=new URLSearchParams({Action:'AssumeRoleWithOIDC',Version:'2015-04-01',Format:'JSON',
+    Timestamp:new Date().toISOString().replace(/\.\d+Z$/,'Z')});
+  const reply=await fetch('https://sts.ap-southeast-1.aliyuncs.com/?'+params, {
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
-    body:new URLSearchParams({Action:'AssumeRoleWithOIDC',Version:'2015-04-01',Format:'JSON',
-      Timestamp:new Date().toISOString().replace(/\.\d+Z$/,'Z'),SignatureNonce:crypto.randomUUID(),
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({
       RoleArn:'acs:ram::'+uid+':role/babyrecordlessonreader',RoleSessionName:'baby-lessons',
       OIDCProviderArn:'acs:ram::'+uid+':oidc-provider/BabyRecordVercelProd',
       OIDCToken:oidc,DurationSeconds:'3600'})
@@ -30,7 +32,11 @@ async function getClient(uid,oidc) {
         sub:'owner:cao-zhijies-projects:project:baby-record:environment:production'};
       mismatch=Object.keys(expected).filter(k=>claims[k]!==expected[k]).join('.') || 'none';
     } catch {}
-    console.error('播放身份校验',mismatch);
+    const reason=/No such OIDC Provider/i.test(result.Message)?'provider':
+      /There is no permission/i.test(result.Message)?'permission':
+      /fingerprint|certificat/i.test(result.Message)?'certificate':
+      /connect|url|jwks/i.test(result.Message)?'discovery':'unknown';
+    console.error('播放身份校验',mismatch+'.'+reason);
     throw Object.assign(new Error('Playback unavailable'),{code:/^[a-zA-Z.]{1,64}$/.test(code)?code:'STS'});
   }
   const {AccessKeyId,AccessKeySecret,SecurityToken,Expiration}=result.Credentials;
