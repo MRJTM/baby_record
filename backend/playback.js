@@ -14,6 +14,7 @@ async function getClient(uid,oidc) {
   const reply=await fetch('https://sts.aliyuncs.com/', {
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
     body:new URLSearchParams({Action:'AssumeRoleWithOIDC',Version:'2015-04-01',Format:'JSON',
+      Timestamp:new Date().toISOString().replace(/\.\d+Z$/,'Z'),SignatureNonce:crypto.randomUUID(),
       RoleArn:'acs:ram::'+uid+':role/babyrecordlessonreader',RoleSessionName:'baby-lessons',
       OIDCProviderArn:'acs:ram::'+uid+':oidc-provider/BabyRecordVercelProd',
       OIDCToken:oidc,DurationSeconds:'3600'})
