@@ -39,7 +39,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self'; img-src 'self' data: blob: https://baby-record-lessons-hz-8d36f2.oss-cn-hangzhou.aliyuncs.com; media-src 'self' https://baby-record-lessons-hz-8d36f2.oss-cn-hangzhou.aliyuncs.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
         }
       ]
     },

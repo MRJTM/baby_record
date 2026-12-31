@@ -32,7 +32,12 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     [baby,id,{id,type:'sleep',startAt:'2026-11-03T15:30:00'}]);
   try {
     await db.query('begin');
+    const lessons=()=>rows('select lesson_no from baby_record.lesson_index order by lesson_no');
+    assert.deepEqual(await lessons(),[]);
     const a = await create();
+    const shared=await lessons();
+    assert.ok(shared.length>0);
+    assert.equal((await rows("select has_table_privilege(current_user,'baby_record.lesson_index','UPDATE') as can_write"))[0].can_write,false);
     const first = await createBaby('A1');
     const second = await createBaby('A2');
     await rows('update baby_record.babies set profile=profile || $2::jsonb where id=$1',[first,{avatar:'bunny'}]);
@@ -52,6 +57,7 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     await assert.rejects(addImage(second),{code:'23503'});
     await rows('rollback to wrong_baby');
     const b = await create();
+    assert.deepEqual(await lessons(),shared);
     await createBaby('B1');
     assert.deepEqual(await readAvatar(first),[]);
     assert.deepEqual(await rows('select id from baby_record.accounts'),[{id:b.account}]);

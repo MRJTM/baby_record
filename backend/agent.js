@@ -1,3 +1,4 @@
+import { lessonAnswer, lessonPrefix } from './lessons.js';
 import { journalMessage, recallNotes, canSaveNote, saveJournal, journalPrefix } from './journal.js';
 import { growthMessage, growthTopic, latestGrowth } from './growth.js';
 import { calendar, ranges, runHarness } from './harness.js';
@@ -225,7 +226,7 @@ function fallback(text, summary, now) {
 
 // A deleted entry also loses its link. Offer review only, never replay history.
 export function reviewTurn(turn) {
-  if (turn.recordId || !turn.reply || turn.reply.startsWith(libraryPrefix)) return turn;
+  if (turn.recordId || !turn.reply || turn.reply.startsWith(libraryPrefix) || turn.reply.startsWith(lessonPrefix)) return turn;
   if (turn.reply.startsWith(journalPrefix)) return turn.reply.startsWith(journalPrefix+'已保存')
     ? {...turn,reply:journalPrefix+'这条记录已删除。'} : turn;
   const unlinked = claimsWrite(turn.reply) && eventIntent(turn.question);
@@ -315,7 +316,7 @@ async function libraryAnswer({baby,thread,text,clock,library,imageId,complete}) 
 }
 
 
-export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby.records,library=async()=>[],imageId}={}) {
+export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby.records,library=async()=>[],lessons,imageId}={}) {
   const clock = calendar(now);
   const deadline = Date.now()+39000;
   async function toolCompletion(messages,tools,json=false) {
@@ -339,6 +340,8 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
     return {engine:'profile',reply:'宝宝出生于 **'+birthDate+(birthTime?' '+birthTime:'')+'**。'+(birthTime?'':'还没有填写具体时间，可以在「编辑当前资料」里补充。')};
   }
   if (!imageId && !picture.test(text)) {
+    const lesson=await lessonAnswer({baby,thread,text,today:clock.today,load:lessons,complete:toolCompletion});
+    if (lesson) return lesson;
     const journal=journalMessage(baby,thread,text,clock);
     if (journal) return journal;
     const recalled=await recallNotes(baby,text,clock,toolCompletion);
@@ -363,7 +366,7 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
       return {record:event,reply:'已记下 **'+target+' '+event.startAt.slice(11,16)+'** 的活动。',engine:'records'};
     }
   }
-  const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply) && !t.reply.includes('[来源 · ') && !t.reply.startsWith(libraryPrefix) && !t.reply.startsWith(journalPrefix)).slice(-5);
+  const history = baby.turns.filter(t => t.threadId === thread && visibleText(t.reply) && !t.reply.includes('[来源 · ') && !t.reply.startsWith(lessonPrefix) && !t.reply.startsWith(libraryPrefix) && !t.reply.startsWith(journalPrefix)).slice(-5);
   const recordsById = new Map(baby.records.map(r => [r.id,r]));
   const messages = history.flatMap(t => {
     const saved = (t.recordIds || [t.recordId]).map(id => recordsById.get(id)).filter(Boolean);

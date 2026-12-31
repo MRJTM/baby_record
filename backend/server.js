@@ -1,3 +1,5 @@
+import { readLessons } from './lessons.js';
+import { playback } from './playback.js';
 import { validVaccineName, vaccineDetails } from './vaccine.js';
 import { journalTypes, legacyJournal } from './journal.js';
 import { webSource } from '../deploy/web-files.mjs';
@@ -245,7 +247,7 @@ export async function chat(session, babyId, body) {
   };
   // Do not hold an open database transaction while waiting for the model.
   if (body.imageId && !baby.images.some(i=>i.id===body.imageId && i.enabled)) fail(404,'资料不可用，请重新选择');
-  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
+  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,lessons:()=>session(readLessons),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
     const {rows} = await db.query(`select data from baby_record.records
       where baby_id=$1 and account_id=baby_record.owner_id()
       and data->>'startAt' >= $2 and data->>'startAt' < $3
@@ -320,6 +322,18 @@ async function api(req,res,url) {
   }
   if (!token) fail(401,'请先登录');
   if (!validId(account)) fail(401,'请刷新后重试');
+  const lesson=route.match(/^\/api\/lessons\/(\d{3})$/);
+  if (lesson && method==='GET') {
+    try {
+      const media=await playback(session,lesson[1],hosted ? req.headers['x-vercel-oidc-token'] : process.env.VERCEL_OIDC_TOKEN);
+      if (!media) fail(404,'这节课暂时无法播放');
+      return send(res,200,media);
+    } catch (err) {
+      if (err.status) throw err;
+      console.error('课程播放暂不可用',err.code || err.name);
+      fail(503,'视频暂时无法加载，请稍后重试。上面的玩法仍可查看。');
+    }
+  }
   if (image) return send(res,200,await imageRequest(session,image[1],image[2],image[3],method,body));
   if (route === '/api/import' && method === 'POST') {
     const code = cleanText(body.code,80);
@@ -359,7 +373,7 @@ export async function handler(req,res) {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
   res.setHeader('Permissions-Policy','microphone=()');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; img-src 'self' data: blob: https://baby-record-lessons-hz-8d36f2.oss-cn-hangzhou.aliyuncs.com; media-src 'self' https://baby-record-lessons-hz-8d36f2.oss-cn-hangzhou.aliyuncs.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
   try {
     const origin = (hosted ? 'https://' : 'http://')+req.headers.host;
     if ((!hosted && !['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)) ||

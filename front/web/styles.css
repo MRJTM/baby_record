@@ -736,3 +736,20 @@ button:disabled { opacity:.55; cursor:wait; }
 #vaccine-fields .field, #vaccine-fields input { min-width:0; }
 .journal-preview strong, .journal .record-main h3 { overflow-wrap:anywhere; }
 .journal-preview span { white-space:nowrap; }
+
+/* Preview the closest step. Fetch video only after the parent opens a clip. */
+.lesson { background:#fff; border:1px solid #efdae0; border-radius:14px; overflow:hidden; }
+.lesson-open { width:100%; padding:10px; display:grid; grid-template-columns:clamp(76px,23vw,108px) minmax(0,1fr); gap:3px 12px; align-items:center; text-align:left; color:#49323a; }
+.lesson-open span { position:relative; display:grid; place-items:center; grid-row:1/3; overflow:hidden; aspect-ratio:16/10; border-radius:8px; background:#fce6eb; }
+.lesson-open img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.lesson-open i { position:relative; border-radius:50%; padding-left:2px; width:27px; line-height:27px; font-size:11px; font-style:normal; text-align:center; color:white; background:#432530a6; }
+.lesson-open b { align-self:end; }
+.lesson-open small { align-self:start; }
+.lesson-open b { font-size:14px; line-height:1.35; }
+.lesson-open small { font-size:12px; color:#ac3556; white-space:nowrap; }
+.lesson-open[aria-expanded=true] i { transform:rotate(90deg); }
+.lesson-media:not(:empty) { padding:0 9px 9px; color:#806971; font-size:13px; }
+.lesson video { width:100%; display:block; background:#241d20; border-radius:9px; aspect-ratio:16/9; }
+.lesson-chapters { display:flex; overflow-x:auto; gap:6px; margin-top:8px; }
+.lesson-chapters button { flex:1; min-width:60px; padding:0; font-size:12px; line-height:1.7; color:#704454; font-variant-numeric:tabular-nums; }
+.lesson-chapters img { width:100%; aspect-ratio:16/9; border-radius:6px; display:block; object-fit:cover; }

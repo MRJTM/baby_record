@@ -541,7 +541,7 @@ function switchView(view) {
   if (!Object.hasOwn(VIEW_COPY,view)) view = 'agent';
   state.view = view;
   document.body.classList.toggle('chat-open', view === 'agent');
-  if (view !== 'agent') $('#chat-input').blur();
+  if (view !== 'agent') { pauseLessons(); $('#chat-input').blur(); }
   $$('.view').forEach((element) => element.classList.toggle('active', element.id === `view-${view}`));
   $$('[data-view]').forEach((button) => button.classList.toggle('active', button.dataset.view === view));
   $('#view-title').textContent = VIEW_COPY[view][0];
@@ -582,6 +582,100 @@ function inlineReply(text, depth = 0) {
   return html + escapeHtml(text.slice(cursor));
 }
 
+function lessonButton(line) {
+  const match=/^示范 (\d{3}) · (\d\d:\d\d) · (.{1,60})$/.exec(line);
+  if (!match) return '';
+  const [,id,time,title]=match;
+  return `<div class="lesson">
+    <button class="lesson-open" data-lesson="${id}" aria-expanded="false">
+      <span aria-hidden="true"><i>▶</i></span><b>${escapeHtml(title)}</b><small>从 ${time} 看示范</small>
+    </button>
+    <div class="lesson-media" aria-live="polite"></div>
+  </div>`;
+}
+function pauseLessons(except) {
+  for (const video of $$('.lesson video')) if (video!==except) video.pause();
+}
+// Only sign visible lessons. Keep the short-lived result in memory on
+// the button, never in chat history, localStorage or the service worker.
+function lessonMedia(button) {
+  if (button.signed && Date.now()-button.signedAt < 300000) return button.signed;
+  button.signedAt=Date.now();
+  button.signed=request('/lessons/'+button.dataset.lesson,{signal:AbortSignal.timeout?.(20000)})
+    .then(data=>{
+      if (button.isConnected && !button.querySelector('img')) {
+        const thumb=new Image();
+        thumb.alt='';
+        thumb.onerror=()=>thumb.remove();
+        thumb.src=data.frames.reduce((a,b)=>Math.abs(b.at-data.start)<Math.abs(a.at-data.start)?b:a).image;
+        button.querySelector('span').prepend(thumb);
+      }
+      return data;
+    }).catch(error=>{button.signed=null; throw error;});
+  return button.signed;
+}
+const lessonObserver=typeof IntersectionObserver!=='undefined' && new IntersectionObserver(entries=>{
+  for (const item of entries) if (item.isIntersecting && item.target.isConnected) {
+    lessonObserver.unobserve(item.target);
+    lessonMedia(item.target).catch(()=>{});
+  }
+});
+async function toggleLesson(button) {
+  const box=button.nextElementSibling;
+  if (button.getAttribute('aria-expanded')==='true') {
+    box.querySelector('video')?.pause();
+    box.replaceChildren();
+    button.setAttribute('aria-expanded','false');
+    return;
+  }
+  button.disabled=true;
+  box.textContent='正在加载示范…';
+  try {
+    const data=await lessonMedia(button);
+    if (!button.isConnected) return;
+    button.setAttribute('aria-expanded','true');
+    const video=document.createElement('video');
+    video.controls=true;
+    video.playsInline=true;
+    video.preload='metadata';
+    video.setAttribute('aria-label',button.querySelector('b').textContent+'示范');
+    video.onplay=()=>pauseLessons(video);
+    video.onerror=()=>{
+      if (!video.isConnected) return;
+      button.setAttribute('aria-expanded','false');
+      button.signed=null;
+      box.textContent='播放链接可能已过期，点上方按钮重新加载。';
+    };
+    const seek=document.createElement('div');
+    seek.className='lesson-chapters';
+    data.frames.forEach(({image,at})=>{
+      const item=document.createElement('button');
+      const thumb=document.createElement('img');
+      thumb.alt='';
+      thumb.src=image;
+      thumb.onerror=()=>thumb.remove();
+      const label=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
+      item.append(thumb,label);
+      item.setAttribute('aria-label','跳到 '+label);
+      item.onclick=()=>{video.currentTime=at; video.play().catch(()=>{});};
+      seek.append(item);
+    });
+    box.replaceChildren(video,seek);
+    video.src=data.video+'#t='+data.start;
+    // Safari may require a second tap on its native control after an async fetch.
+    video.onloadedmetadata=()=>{
+      if (video.currentTime<1 && data.start<video.duration) video.currentTime=data.start;
+    };
+    if (state.view==='agent' && !document.hidden) {
+      button.scrollIntoView({block:'nearest'});
+      box.scrollIntoView({block:'nearest'});
+      video.play().catch(()=>{});
+    }
+  } catch (err) {
+    box.textContent=err.message;
+  } finally { button.disabled=false; }
+}
+
 function formatReply(content) {
   const lines = content.replace(/\r\n?/g,'\n').split('\n');
   const blocks = [];
@@ -608,6 +702,8 @@ function formatReply(content) {
   }
   while (i < lines.length) {
     const line = lines[i].trim();
+    const clip = content.startsWith('亲子时光 · ') && lessonButton(line);
+    if (clip) { blocks.push(clip); i++; continue; }
     const source = line.match(/^\[来源 · ([a-z0-9.-]+)\]\((https:\/\/[^\s()]+)\)$/i);
     if (source) {
       try {
@@ -678,7 +774,9 @@ function recordCard(record) {
       </div>`;
 }
 
+document.addEventListener('visibilitychange',()=>{if (document.hidden) pauseLessons();});
 function renderMessages() {
+  pauseLessons();
   const recordsById = new Map(state.records.map(r => [r.id,r]));
   const container = $('#messages');
   container.innerHTML = `
@@ -706,6 +804,10 @@ function renderMessages() {
     container.appendChild(wrapper);
   }
   library.previews(container);
+  if (lessonObserver) {
+    lessonObserver.disconnect();
+    for (const button of $$('[data-lesson]',container)) lessonObserver.observe(button);
+  }
   requestAnimationFrame(() => {
     const last = container.lastElementChild;
     // Keep the first line of a long answer in view without scrolling the page.
@@ -774,7 +876,7 @@ async function sendMessage(raw) {
     savedTurn.recordIds = records.map(r => r.id);
     state.turns.push(savedTurn);
     library.attach(null);
-    if (result.engine) $('#agent-status').textContent = ({web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
+    if (result.engine) $('#agent-status').textContent = ({lessons:'亲子时光 · 早教课程',web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
     state.messages.pop();
     if (records.length) {
       locateRecord(records.at(-1));
@@ -1192,6 +1294,8 @@ function bindEvents() {
   });
   $('#new-chat').onclick = () => selectThread();
   $('#messages').addEventListener('click', event => {
+    const lesson = event.target.closest('[data-lesson]');
+    if (lesson) { toggleLesson(lesson); return; }
     const id = event.target.closest('[data-ask-again]')?.dataset.askAgain;
     if (!id || state.sending) return;
     const turn = state.turns.find(t => t.id === id && t.threadId === state.thread);
