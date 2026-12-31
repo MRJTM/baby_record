@@ -56,11 +56,11 @@ test('按课程白名单取媒体，短时签名不带目录控制，拒绝无�
     return {url:'example'};
   }});
   const session=async fn=>fn({query:async()=>({rows:[{guide:{at:37},cues:[{at:20},{at:38}]}]})});
-  assert.equal(await playback(session,'../001','',signer),null);
-  assert.equal(await playback(async()=>null,'112','',signer),null);
-  await assert.rejects(()=>playback(async()=>{throw Error('login');},'024','',signer),/login/);
+  assert.equal(await playback(session,'../001',signer),null);
+  assert.equal(await playback(async()=>null,'112',signer),null);
+  await assert.rejects(()=>playback(async()=>{throw Error('login');},'024',signer),/login/);
   assert.equal(keys.length,0);
-  const r=await playback(session,'024','',signer);
+  const r=await playback(session,'024',signer);
   assert.equal(r.start,37);
   assert.deepEqual(keys,['assets/024-1.webp','assets/024-2.webp','videos/024.mp4'].map(path=>'youzao/0-3m/v1/'+path));
 });
