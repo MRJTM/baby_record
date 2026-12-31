@@ -11,7 +11,7 @@ async function getClient(uid,oidc) {
   if (cached?.uid===uid && cached.until>Date.now()) return cached.client;
   // STS verifies the Vercel issuer, audience and production project subject.
   // Neither the assertion nor temporary secrets go into URLs, the DB or logs.
-  const reply=await fetch('https://sts.aliyuncs.com/', {
+  const reply=await fetch('https://sts.ap-southeast-1.aliyuncs.com/', {
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
     body:new URLSearchParams({Action:'AssumeRoleWithOIDC',Version:'2015-04-01',Format:'JSON',
       Timestamp:new Date().toISOString().replace(/\.\d+Z$/,'Z'),SignatureNonce:crypto.randomUUID(),
@@ -22,6 +22,15 @@ async function getClient(uid,oidc) {
   const result=await reply.json();
   if (!reply.ok || !result.Credentials) {
     const code=String(result.Code || '');
+    // Check configuration drift without logging any identity claims or credentials.
+    let mismatch='format';
+    try {
+      const claims=JSON.parse(Buffer.from(oidc.split('.')[1],'base64url'));
+      const expected={iss:'https://oidc.vercel.com/cao-zhijies-projects',aud:'https://vercel.com/cao-zhijies-projects',
+        sub:'owner:cao-zhijies-projects:project:baby-record:environment:production'};
+      mismatch=Object.keys(expected).filter(k=>claims[k]!==expected[k]).join('.') || 'none';
+    } catch {}
+    console.error('播放身份校验',mismatch);
     throw Object.assign(new Error('Playback unavailable'),{code:/^[a-zA-Z.]{1,64}$/.test(code)?code:'STS'});
   }
   const {AccessKeyId,AccessKeySecret,SecurityToken,Expiration}=result.Credentials;
