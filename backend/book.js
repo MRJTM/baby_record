@@ -1,4 +1,4 @@
-import { ageOn, requestedAge, lessonPrefix } from './lessons.js';
+import { ageOn, requestedAge, lessonPrefix, fmt } from './lessons.js';
 
 export const bookPrefix='成长手册 · ';
 const source='《0～3岁宝宝发育测评与早教启蒙训练》';
@@ -11,7 +11,7 @@ const topics=[
   ['认知',/认知|视觉|听觉|追视|追听|黑白卡|看脸|找声音|找玩具|识物|配对|颜色|分类/],
 ];
 const explicit=/发育测评|早教书|书中|书里|这本书|按书|书上|手册|插图|图文|配图|第\d+页/;
-const avoid=/体温|用药|还剩|奶量|奶粉|母乳|喂奶|尿布|大便|小便|记一下|帮我记|记录|补记|睡了|喝了|吃了|第一次|学会了|已经会|玩了|做了|练了|疫苗|体检|发烧|发热|诊断|迟缓|异常|早产|治疗|正常吗|怎么办|还不会|没反应|危险|喂水|趴睡|拉坐|住院|身高|体重|睡眠|几次奶|拍照|上传|资料库|相册|我拍|视频|课程/;
+const avoid=/体温|用药|还剩|奶量|奶粉|母乳|喂奶|尿布|大便|小便|记一下|帮我记|记录|补记|睡了|喝了|吃了|第一次|学会了|已经会|玩了|做了|练了|疫苗|体检|发烧|发热|诊断|迟缓|异常|早产|治疗|正常吗|怎么办|还不会|没反应|危险|喂水|趴睡|拉坐|住院|身高|体重|睡眠|几次奶|拍照|上传|资料库|相册|我拍|不喝|不吃|夜醒|哄睡|不睡/;
 const next=/还有|其他|其它|别的|换一|再来|再给|更多|继续|下一个/;
 const assess=/怎么测|如何测|自测|测评|评测|能力评估|测试能力|发育标准|发育怎么样|怎么判断发育|发育情况|发育水平|哪些能力|什么能力|应该会|应该掌握|要具备/;
 const prompt=/玩什么|怎么玩|互动|早教|启蒙|游戏|陪玩|亲子|怎么练|如何练|锻炼|怎么教|如何教|训练|练习/;
@@ -21,10 +21,12 @@ const hasAge=(g,n)=>g.min_month<=n && n<=g.max_month;
 const formatTitle=g=>g.skill+' · '+g.activity;
 
 export async function readGuides(db) {
-  return (await db.query('select guide_id,page_no,min_month,max_month,skill,activity,method,observation,figure_id from baby_record.book_guides order by page_no,activity')).rows;
+  return (await db.query(`select g.guide_id,page_no,min_month,max_month,skill,activity,method,observation,m.figure_id,m.lesson_nos
+    from baby_record.book_guides g left join baby_record.book_media m on m.guide_id=g.guide_id
+    order by page_no,activity`)).rows;
 }
 
-function monthOf(q) {
+export function monthOf(q) {
   const s=q.replace(/个半月/g,'个月').replace(/周岁/g,'岁');
   const years=s.match(/([一二两三123])岁(半|[零一二两三四五六七八九十\d]+个?月)/);
   if (years) return requestedAge(years[1]+'岁')+(years[2]==='半'?6:requestedAge(years[2]));
@@ -54,15 +56,19 @@ function rank(g,q) {
 
 // Only reviewed fields are displayed. The original page OCR and other chat
 // content are never sent to a model to choose, rewrite or sign a figure.
-export async function bookAnswer({baby,thread,text,clock,book}) {
+export async function bookAnswer({baby,thread,text,clock,book,lessons}) {
   if (!book) return;
   const q=text.normalize('NFKC').replace(/\s/g,'');
   if (avoid.test(q)) return;
   const history=(baby.turns||[]).filter(t=>t.threadId===thread);
   const last=history.at(-1)?.reply||'';
   const previous=last.startsWith(bookPrefix);
+  const media=/视频|课程/.test(q);
+  const replay=previous && /^(?:有没有|有|看|来|给我|我想看)?(?:对应的|这个|配套的|相关的)?(?:视频|示范)(?:呢|吗|可以看吗)?[?。!]*$/.test(q);
+  if (media && !explicit.test(q) && !replay) return;
+  if (/第一次|哪天|上次|几号|日期|学会的|统计|记录/.test(q)) return;
   const more=previous && next.test(q) && !/多少|几次|多久|什么问题/.test(q);
-  const detail=previous && /第[一二12]个|这[个项]|怎么做|怎么测|看图|图片呢|配图|详细|具体|怎么判断/.test(q);
+  const detail=replay || previous && /第[一二12]个|这[个项]|怎么做|怎么测|看图|图片呢|配图|详细|具体|怎么判断/.test(q);
   const topic=topics.find(([,re])=>re.test(q))?.[0];
   const byAge=/几个月|多大|什么时候|几月龄/.test(q) && topic && !/现在几个月|现在多大/.test(q);
   const named=explicit.test(q);
@@ -100,6 +106,8 @@ export async function bookAnswer({baby,thread,text,clock,book}) {
   let choices=rows.filter(g=>!['测评方法','阶段概览'].includes(g.skill) &&
     (page?g.page_no===page:byAge || hasAge(g,age)));
   if (topic) choices=choices.filter(g=>g.skill===topic);
+  if (!page && !byAge && !same && !test && !named && /抬头|翻身|换手|镜子|积木|抓握|追视/.test(q) &&
+      !choices.some(g=>rank(g,q)>=10)) return;
   if (same && !byAge) choices=[target];
   const seen=g=>history.some(t=>t.reply?.startsWith(bookPrefix)&&t.reply.includes(formatTitle(g)+'\n'));
   if (more) choices=choices.filter(g=>!seen(g));
@@ -137,12 +145,30 @@ export async function bookAnswer({baby,thread,text,clock,book}) {
     for (const [g] of sorted) if (!skills.has(g.skill)) skills.set(g.skill,g);
     parts.push('**这个阶段可以观察什么**',...[...skills.values()].map(g=>'- **'+g.skill+'**　'+g.observation+'（第'+g.page_no+'页）'));
   }
+  const eligible=lessons && !byAge && !/不要视频|不用视频|只看图|纯文字/.test(q)
+    && chosen.some(g=>g.lesson_nos?.length);
+  let clips=[];
+  if (eligible) {
+    // A missing video index must not hide an otherwise complete book response.
+    try { clips=await lessons(); } catch { clips=[]; }
+  }
+  const used=new Set(more ? history.flatMap(t=>Array.from((t.reply||'').matchAll(/示范 (\d{3}) · /g),m=>m[1])) : []);
+  let attached=false;
   for (const g of chosen) {
     parts.push('### '+formatTitle(g),'**可以这样做**　'+g.method);
     if (!overview || stage) parts.push('**观察反应**　'+g.observation);
     if (g.figure_id) parts.push('书中插图 '+g.figure_id+' · '+g.activity);
     parts.push('> 据'+source+'第'+g.page_no+'页整理');
+    const clip=(g.lesson_nos||[]).map(id=>clips.find(r=>r.lesson_no===id && !used.has(id) &&
+      Number.isInteger(r.guide?.at) && r.guide.at>=0 && hasAge(r,page?g.min_month:age) && r.cues?.length))
+      .find(Boolean);
+    if (clip) {
+      used.add(clip.lesson_no);
+      attached=true;
+      parts.push('**配套示范**　'+clip.guide.observe,'示范 '+clip.lesson_no+' · '+fmt(clip.guide.at)+' · '+clip.title);
+    }
   }
+  if (!attached && (media || replay)) parts.push('这项活动暂时没有核对过的配套视频。');
   parts.push('这些是家庭观察的参考。宝宝不愿意就暂停，单次表现不能判断发育是否正常。');
   return result(parts.join('\n'));
 }

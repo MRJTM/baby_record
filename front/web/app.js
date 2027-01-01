@@ -700,7 +700,8 @@ function loadFigure(user,id) {
   const recent=bookImages.get(user);
   if (!recent.has(id)) {
     if (recent.size>=10) recent.delete(recent.keys().next().value);
-    const pending=request('/book/figures/'+id,{signal:AbortSignal.timeout?.(15000)})
+    const path=id.startsWith('care-')?'/care/figures/'+id.slice(5):'/book/figures/'+id;
+    const pending=request(path,{signal:AbortSignal.timeout?.(15000)})
       .catch(error=>{ recent.delete(id); throw error; });
     recent.set(id,pending);
   }
@@ -714,7 +715,7 @@ async function showBookFigure(button) {
     const data=await loadFigure(state.user,button.dataset.figure);
     if (!button.isConnected || state.user?.id!==account) return;
     const img=new Image();
-    img.alt=button.dataset.title+' · 书中示范';
+    img.alt=button.dataset.title;
     img.src='data:image/webp;base64,'+data.webp;
     await img.decode();
     if (button.isConnected && state.user?.id===account) button.replaceChildren(img);
@@ -762,7 +763,14 @@ function formatReply(content) {
       i++;
       continue;
     }
-    const clip = content.startsWith('亲子时光 · ') && lessonButton(line);
+    const care=content.startsWith('育儿经验 · ') && line.match(/^经验配图 ([a-z]{2,16}) · (.{1,50})$/);
+    if (care) {
+      const title=escapeHtml(care[2]);
+      blocks.push('<figure class="book-art"><button data-figure="care-'+care[1]+'" data-title="'+title+'" aria-label="查看'+title+'配图" aria-expanded="false">正在加载配图…</button><figcaption>'+title+' · 小红书经验配图</figcaption></figure>');
+      i++;
+      continue;
+    }
+    const clip = /^(亲子时光|成长手册) · /.test(content) && lessonButton(line);
     if (clip) { blocks.push(clip); i++; continue; }
     const source = line.match(/^\[来源 · ([a-z0-9.-]+)\]\((https:\/\/[^\s()]+)\)$/i);
     if (source) {
@@ -945,7 +953,7 @@ async function sendMessage(raw) {
     savedTurn.recordIds = records.map(r => r.id);
     state.turns.push(savedTurn);
     library.attach(null);
-    if (result.engine) $('#agent-status').textContent = ({book:'成长手册 · 图文早教',lessons:'亲子时光 · 早教课程',web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
+    if (result.engine) $('#agent-status').textContent = ({care:'育儿经验 · 家庭参考',book:'成长手册 · 图文早教',lessons:'亲子时光 · 早教课程',web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
     state.messages.pop();
     if (records.length) locateRecord(records.at(-1));
     if (records.length || sleepUpdates.length) updateRecords([...sleepUpdates,...records]);
