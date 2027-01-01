@@ -715,7 +715,9 @@ button:disabled { opacity:.55; cursor:wait; }
  #image-detail .button { padding-inline:10px; }
 }
 
-/* 疫苗、体检与其他文字事项 */
+/* 用药、疫苗、体检与其他文字事项 */
+.record-row.medication .record-type-icon { background:#f2edff; }
+.record-row.medication .record-dot { background:#8b72c9; box-shadow:0 0 0 1px #d8cbee; }
 .journal-preview { display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px; margin-top:10px; font-size:14px; }
 .journal-preview span { color:var(--muted); font-size:12px; }
 .journal-preview p, .journal .record-main p { grid-column:1/-1; overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.6; font-size:13px; }
@@ -729,12 +731,13 @@ button:disabled { opacity:.55; cursor:wait; }
 .record-type-picker button { display:flex; align-items:center; justify-content:center; gap:4px; min-height:44px; padding:7px 1px; font-size:13px; }
 .record-type-picker button span { margin:0; font-size:16px; }
 @media(max-width:700px) {
-  .record-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-top:12px; }
-  .record-filters button { padding:6px 1px; }
+  .record-filters { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; margin-top:12px; }
+  .record-filters button { padding:6px 1px; white-space:nowrap; }
+  .record-filters button:first-child { grid-row:span 2; border-radius:16px; }
 }
 
-#vaccine-fields { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,1fr); gap:10px; margin-top:16px; }
-#vaccine-fields .field, #vaccine-fields input { min-width:0; }
+#medication-fields, #vaccine-fields { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,1fr); gap:10px; margin-top:16px; }
+#medication-fields .field, #medication-fields input, #vaccine-fields .field, #vaccine-fields input { min-width:0; }
 .journal-preview strong, .journal .record-main h3 { overflow-wrap:anywhere; }
 .journal-preview span { white-space:nowrap; }
 

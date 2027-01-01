@@ -3,8 +3,8 @@
 import { doseFrom, vaccineTopic, vaccineDetails, vaccineTitle, vaccineMatches, vaccinePrompt } from './vaccine.js';
 import { calendar, ranges } from './harness.js';
 
-export const journalTypes = ['vaccine','checkup','other'];
-const titles = {vaccine:'疫苗接种', checkup:'体检', other:'重要事项'};
+export const journalTypes = ['vaccine','checkup','medication','other'];
+const titles = {vaccine:'疫苗接种', checkup:'体检', medication:'用药与补充剂', other:'重要事项'};
 export const journalPrefix = '📒 ';
 const result = (reply,record=null) => ({engine:'records',reply:journalPrefix+reply,record});
 const checkup = /体检|儿保(?:检查|体检)?|健康检查|健康查体|满月检查|儿童保健检查/;
@@ -17,7 +17,7 @@ const adult = /^(?:我|老公|老婆|我老婆|我老公)(?:自己|本人)?(?:�
 const advice = /怎么办|应该|能不能|是否适合|可以吗|一般|通常|指南|注意事项|推荐|副作用|原理|有什么用|联网|搜索|标准|建议吗|正常吗|合理吗|要不要/;
 const pad = n=>String(n).padStart(2,'0');
 
-function normalize(raw) {
+export function normalize(raw) {
   return raw.normalize('NFKC').replace(/\s+/g,'').replace(/[零〇一二两三四五六七八九十]+(?=年|月|日|号|点|时|分)|(?<=点)[零〇一二两三四五六七八九十]+/g,word=>{
     const digits = s=>[...s.replaceAll('两','二').replaceAll('〇','零')].map(c=>'零一二三四五六七八九'.indexOf(c)).join('');
     if (!word.includes('十')) return digits(word);
@@ -27,7 +27,7 @@ function normalize(raw) {
 }
 const datePattern = /(?:(\d{4})[年/-])?(\d{1,2})[月/-](\d{1,2})(?:日|号)?/g;
 const dayShift = (day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10);
-function eventDay(text, clock) {
+export function eventDay(text, clock) {
   const matches = [...text.matchAll(datePattern)];
   if (/明天|后天|下周|下个月/.test(text)) return null;
   if (matches.length > 1 || /\d{4}年\d{1,2}月$/.test(text)) return null;
@@ -56,7 +56,7 @@ function eventDay(text, clock) {
   return '';
 }
 
-function timestamp(text,clock,birth,inheritedDay) {
+export function timestamp(text,clock,birth,inheritedDay) {
   const parsed = eventDay(text,clock);
   const date = parsed==='' && inheritedDay ? inheritedDay : parsed;
   if (date===null) return null;
@@ -130,7 +130,7 @@ function relevant(text,note) {
 }
 
 function lookup(baby,text,clock,type) {
-  let records=baby.records.filter(r=>(type?r.type===type:journalTypes.includes(r.type)) && (r.note || r.vaccineName));
+  let records=baby.records.filter(r=>(type?r.type===type:journalTypes.includes(r.type)) && (r.note || r.vaccineName || r.medicationName));
   const day=eventDay(text,clock);
   const month=text.match(/(?:(\d{4})年)?(\d{1,2})月(?!\d)/);
   const monthKey=month && (month[1] || clock.today.slice(0,4))+'-'+pad(month[2]);
@@ -161,7 +161,7 @@ function summarize(records,text,type) {
   // One answer is limited to 6000 characters. Never cut a measurement mid-note.
   while (show.length>1 && show.reduce((n,r)=>n+(r.note?.length||0)+(r.vaccineName?.length||0)+80,0)>5800) show.pop();
   const heading=first?'最早一条':latest?'最近一条':'共 '+count+' 条'+(count>show.length?'，列出最近 '+show.length+' 条':'');
-  return result('**'+heading+'**\n'+show.map(r=>'- **'+stamp(r)+'** · '+(r.type==='vaccine' && r.vaccineName ? vaccineTitle(r) : titles[r.type]+'\n  '+r.note)).join('\n'));
+  return result('**'+heading+'**\n'+show.map(r=>'- **'+stamp(r)+'** · '+(r.type==='vaccine' && r.vaccineName ? vaccineTitle(r) : r.type==='medication' ? [r.medicationName,r.medicationDose].filter(Boolean).join(' · ') : titles[r.type]+'\n  '+r.note)).join('\n'));
 }
 
 // Handle personal events before the read-only image and growth pipelines.

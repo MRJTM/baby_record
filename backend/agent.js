@@ -1,3 +1,4 @@
+import { medicationMessage } from './medication.js';
 import { asleepDuringFeed, wakeReply } from './sleep.js';
 import { lessonPrefix } from './lessons.js';
 import { journalMessage, recallNotes, canSaveNote, saveJournal, journalPrefix } from './journal.js';
@@ -372,6 +373,11 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
   const tools=createAssistant(context);
   // Only app code can request a draft, retrieve private source documents or
   // look up free-text notes. Never offer these handlers to a model tool call.
+  tools.add('medication',()=>medicationMessage(baby,thread,text,clock));
+  if (!imageId && !picture.test(text)) {
+    const medication=await tools.call('medication');
+    if (medication) return medication;
+  }
   tools.add('sleep_statement',()=>sleepStatement(text,now));
   const sleep=!imageId && await tools.call('sleep_statement');
   if (sleep) return sleep;
@@ -445,6 +451,7 @@ async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
   const system = `你是「小漪」，一款宝宝记录 App 里的育儿记录助手。北京时间 ${clock.today} ${clock.time}，昨天 ${clock.yesterday}，前天 ${clock.before}。历史消息只用于理解指代，不用于计数。最后一条消息的日期为 ${target||'根据原话确定'}。
 宝宝资料：${JSON.stringify({ageDays, sex: baby.profile.sex})}。今日记录摘要：${JSON.stringify(summary)}。
 你的首要任务是帮助父母快速记录吃奶、睡眠、尿布等事件，并基于记录简明回答。
+只有家长明确陈述宝宝实际服用了药品或补充剂时才用 medication，medicationName 必须是用户原文中的完整名称。不得把单位为 ml 的药物当成喂奶。不猜药名、不推测剂量、不作处方建议。
 明确接种的疫苗属于 vaccine，疫苗名称放入 vaccineName，剂次放入 vaccineDose，禁止当作 other。不要猜测未提供的名称、价数或剂次。
 当最后一句陈述了当前宝宝重要且值得长期回顾的新事实（发育变化、健康情况、特殊照护要求、重要经历、偏好等）且没有对应专用类型时，主动决定是否保存为 other。无需用户要求记录。用家长原话作 note，不推断诊断，不新增家长未说的信息。普通寒暄、泛泛评价、假设、否定、尚未发生的安排、他人的事情、提问或要求不记时，record 必须为 null。
 身高体重测量由系统单独保存。关于生长的提问只回答，不新增记录。latestGrowth 包含各项最近的测量值和日期，heightCm 是厘米，weightKg 是千克。引导用户查看「分析」中的 WHO 生长曲线，不推测百分位或仅凭单次测量判断正常与否。
@@ -452,7 +459,7 @@ async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
 仅在 reply 字符串内使用简洁的 Markdown 排版，换行必须用 JSON 转义 \\n。第一句直接回答，关键结论用 **加粗**，最重要的数字或注意事项用 ==高亮==，不要整段强调。可在合适处用一两个贴切的表情，如 🍼、🌙。不输出 HTML。
 多个要点用逐行的 "- " 列表，步骤用 "1. " 编号列表。对比多项数据或用户要求表格时用带表头和分隔行的 Markdown 表格，优先 2 至 3 列。例子：| 项目 | 汇总 |\\n| --- | --- |\\n| 瓶喂 | 数据 |。表格前后换行。简短确认无需列表或表格。
 只使用提供的真实数据。无法从今日摘要或当前对话确定的内容要说明缺失，不编造时间、次数或明细。
-如果用户的话包含可确定的宝宝行为，把 record 填成对象并保存：{"type":"feeding|sleep|diaper|vaccine|other","startAt":"YYYY-MM-DDTHH:mm:ss","endAt":"YYYY-MM-DDTHH:mm:ss或null","feedingMethod":"breast|bottle或null","amountMl":数字或null,"side":"left|right|both或null","diaperKind":"wet|dirty|mixed或null","note":"备注"}。
+如果用户的话包含可确定的宝宝行为，把 record 填成对象并保存：{"type":"feeding|sleep|diaper|vaccine|medication|other","startAt":"YYYY-MM-DDTHH:mm:ss","endAt":"YYYY-MM-DDTHH:mm:ss或null","feedingMethod":"breast|bottle或null","amountMl":数字或null,"side":"left|right|both或null","diaperKind":"wet|dirty|mixed或null","note":"备注"}。
 母乳亲喂对应 breast，瓶喂对应 bottle；用户没说奶量时 amountMl 必须为 null，不得估算。只有开始时间、仍在持续的睡眠，endAt 为 null。仅报告醒来时不推测入睡时间，不创建新睡眠。睡中喂奶、梦奶仍属于 feeding，不创建睡眠。
 “刚才”“刚刚”“现在”和没有提供时间的单次活动，直接使用消息时间 ${clock.today}T${clock.time}，不要追问时间。换尿布没有说大小便时 diaperKind 必须为 null，仍应记录。明确指定了其他时间但有歧义时，才追问缺少的信息。只有返回完整 record 时才能确认新增记录，数据库保存成功后界面会显示记录卡片。
 用户简短陈述已经发生的吃奶、睡眠、换尿布等就是记账请求，不需要说“帮我记录”。没有明确时间但描述当下或刚完成的事件，使用当前本地时间，并在回复中说明。说了持续时长和开始时间时要算出结束时间。中文数字和阿拉伯数字同样处理。
@@ -493,6 +500,7 @@ async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
       if (growthQuestion) return null;
       const r = answer.record;
       if (typeof r!=='object') return null;
+      if (r.type==='medication') return medicationMessage(baby,thread,text,clock,r.medicationName) || null;
       if (r.type==='other' || r.type==='vaccine') {
         if (!canSaveNote(text) || intent && behavior.test(text) && !/第一次|学会|过敏|偏好/.test(text)) return null;
         return saveJournal(baby,text,clock,r.type);

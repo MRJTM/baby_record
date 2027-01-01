@@ -129,6 +129,18 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     assert.equal(undo.sleepUpdates[0].endAt,null);
     const bath=await talk(second,'三点开始洗澡');
     assert.equal(bath.sleepUpdates[0].endAt.slice(11,16),'03:00');
+    const meds=await talk(second,'昨天早上八点宝宝吃了维生素 B3 一粒和维生素 D4 两滴');
+    assert.deepEqual(meds.records.map(r=>r.type),['medication','medication']);
+    assert.deepEqual(meds.records.map(r=>r.medicationDose),['一粒','两滴']);
+    assert.match((await talk(second,'昨天维生素B3是什么时候吃的？')).reply,/08:00.*B3.*一粒/);
+    assert.doesNotMatch((await talk(first,'昨天吃了维生素B3吗？')).reply,/一粒/);
+    const entry=meds.records[0];
+    const updated=await changeRecord(db,second,{...entry,medicationDose:null,note:''},entry.id);
+    assert.equal(updated.record.medicationDose,null);
+    assert.match((await talk(second,'上次吃B3是几点？')).reply,/用量未填/);
+    await changeRecord(db,second,null,entry.id);
+    assert.match((await talk(second,'上次吃B3是几点？')).reply,/没查到/);
+    assert.match((await talk(second,'上次吃D4是几点？')).reply,/两滴/);
     await identify('');
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);
     assert.deepEqual(await rows('select * from baby_record.imports'),[]);

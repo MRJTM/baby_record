@@ -17,6 +17,7 @@ const TYPE_META = {
   diaper: { icon: '🧷', name: '尿布' },
   growth: { icon: '📏', name: '生长' },
   vaccine: { icon: '💉', name: '疫苗接种' },
+  medication: { icon: '💊', name: '用药与补充剂' },
   checkup: { icon: '🩺', name: '体检' },
   other: { icon: '📝', name: '其他' },
 };
@@ -84,6 +85,7 @@ function summaryFor(date) {
 
 const journalFields = {
   vaccine: ['接种时间','接种备注（选填）','例如：接种地点、接种后情况'],
+  medication: ['服用时间','用药备注（选填）','可补充服用方式、服用后的情况等'],
   checkup: ['体检时间','体检内容','可以填写身高、体重、头围和医生意见等'],
   other: ['发生时间','事项内容','例如：第一次独立翻身'],
 };
@@ -93,6 +95,10 @@ function wakeReason(sleep) {
 }
 
 function recordDisplay(record) {
+  if (record.type==='medication') {
+    const title=[record.medicationName,record.medicationDose].filter(Boolean).join(' · ');
+    return {title,value:'',subtitle:'',detail:record.note || '用药与补充剂'};
+  }
   if (record.type==='vaccine') {
     const title=[record.vaccineName || '疫苗接种（名称待补充）',record.vaccineDose].filter(Boolean).join(' · ');
     return {title,value:'',subtitle:'',detail:record.note || '疫苗接种'};
@@ -1013,13 +1019,17 @@ function updateRecordForm() {
   $('#field-start').required = !journal;
   $('#field-start').parentElement.classList.toggle('full',!!journal);
   $('#note-label').textContent = journal ? journal[1] : '备注（选填）';
+  const medication=type==='medication';
+  $('#medication-fields').classList.toggle('hidden',!medication);
+  $('#field-medication-name').disabled=$('#field-medication-dose').disabled=!medication;
+  $('#field-medication-name').required=medication;
   const vaccine = type==='vaccine';
   $('#vaccine-fields').classList.toggle('hidden',!vaccine);
   $('#field-vaccine-name').disabled = $('#field-vaccine-dose').disabled = !vaccine;
   $('#field-vaccine-name').required = vaccine;
-  $('#field-note').required = !!journal && !vaccine;
+  $('#field-note').required = !!journal && !vaccine && !medication;
   $('#field-note').placeholder = journal ? journal[2] : '例如：吃完拍嗝，状态不错';
-  $('#field-note').rows = journal && !vaccine ? 4 : 2;
+  $('#field-note').rows = journal && !vaccine && !medication ? 4 : 2;
   $('#field-note').maxLength = journal ? 2000 : 500;
   $('#field-date').min = growth || journal ? state.profile.birthDate : '';
   $('#field-date').max = growth || journal ? dayKey() : '';
@@ -1054,6 +1064,8 @@ function openRecordDialog(id = null, turn = null, initialType = 'feeding') {
   $('#field-end').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
   $('#field-amount').value = record?.amountMl ?? '';
   $('#field-side').value = record?.side || 'both';
+  $('#field-medication-name').value = record?.medicationName || '';
+  $('#field-medication-dose').value = record?.medicationDose || '';
   $('#field-vaccine-name').value = record?.vaccineName || '';
   $('#field-vaccine-dose').value = record?.vaccineDose || '';
   $('#field-note').value = record?.note || '';
@@ -1087,7 +1099,11 @@ async function submitRecord(event) {
     record.dateOnly = !start;
     record.startAt = date+'T'+(start || '00:00')+':00';
     record.endAt = record.startAt;
-    if (type==='vaccine') {
+    if (type==='medication') {
+      record.medicationName=$('#field-medication-name').value.trim();
+      record.medicationDose=$('#field-medication-dose').value.trim() || null;
+      if (!record.medicationName) return $('#field-medication-name').focus();
+    } else if (type==='vaccine') {
       record.vaccineName = $('#field-vaccine-name').value.trim();
       record.vaccineDose = $('#field-vaccine-dose').value.trim() || null;
       if (!record.vaccineName) return $('#field-vaccine-name').focus();

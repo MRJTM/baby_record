@@ -47,7 +47,14 @@ function normalizeRecord(input, existing = {}) {
   if (journal) {
     const note = cleanText(value('note'),2000);
     const extra={};
-    if (type==='vaccine') {
+    if (type==='medication') {
+      const name=cleanText(value('medicationName'),81);
+      const dose=cleanText(value('medicationDose'),51);
+      if (!name || name.length>80 || /[\r\n]/.test(name)) fail(400,'请填写药品或补充剂名称（最多 80 字）');
+      if (dose.length>50 || /[\r\n]/.test(dose)) fail(400,'请核对单次用量（最多 50 字）');
+      extra.medicationName=name;
+      extra.medicationDose=dose || null;
+    } else if (type==='vaccine') {
       const inferred=value('vaccineName')===undefined ? vaccineDetails(note) : [];
       const prior=inferred.length===1 ? inferred[0] : {};
       extra.vaccineName=cleanText(value('vaccineName') ?? prior.vaccineName,81);
@@ -282,7 +289,7 @@ export async function chat(session, babyId, body) {
       const {rows:[current]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1 for update",[babyId]);
       if (current?.birth !== baby.profile.birthDate) fail(409,'宝宝的出生日期已变化，请刷新后重试');
       records = result.records.map(item => {
-        if (!['growth','vaccine','checkup'].includes(item.type) || item.startAt.slice(0,10) < current.birth) fail(400,'请核对记录类型和日期');
+        if (!['growth','vaccine','checkup','medication'].includes(item.type) || item.startAt.slice(0,10) < current.birth) fail(400,'请核对记录类型和日期');
         return {...normalizeRecord({...item,source:'agent'}),chatTurnId:id.toLowerCase()};
       });
       await db.query(`insert into baby_record.records(baby_id,id,data)

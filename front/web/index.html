@@ -337,6 +337,7 @@
             <button data-filter="growth">📏 生长</button>
             <button data-filter="vaccine">💉 疫苗</button>
             <button data-filter="checkup">🩺 体检</button>
+            <button data-filter="medication" title="用药与补充剂">💊 用药</button>
             <button data-filter="other">📝 其他</button>
           </div>
           <div class="records-timeline" id="records-timeline"></div>
@@ -397,12 +398,17 @@
         <button type="button" data-type="growth"><span>📏</span>生长</button>
         <button type="button" data-type="vaccine"><span>💉</span>疫苗</button>
         <button type="button" data-type="checkup"><span>🩺</span>体检</button>
+        <button type="button" data-type="medication" title="用药与补充剂"><span>💊</span>用药</button>
         <button type="button" data-type="other"><span>📝</span>其他</button>
       </div>
       <div class="form-grid">
         <label class="field full"><span>日期</span><input type="date" id="field-date" required></label>
         <label class="field"><span id="start-label">开始时间</span><input type="time" id="field-start" required></label>
         <label class="field" id="end-field"><span>结束时间 <small>持续中可留空</small></span><input type="time" id="field-end"></label>
+      </div>
+      <div id="medication-fields" class="hidden">
+        <label class="field"><span>药品或补充剂名称</span><input id="field-medication-name" maxlength="80" placeholder="按包装填写名称" disabled></label>
+        <label class="field"><span>单次用量 <small>选填</small></span><input id="field-medication-dose" maxlength="50" placeholder="含单位" disabled></label>
       </div>
       <div id="vaccine-fields" class="hidden">
         <label class="field"><span>疫苗名称</span><input id="field-vaccine-name" maxlength="80" placeholder="例如：乙肝疫苗" disabled></label>
