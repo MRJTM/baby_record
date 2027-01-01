@@ -136,6 +136,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @keyframes typing { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
 .parsed-record { margin-top: 8px; padding: 13px 14px; border: 1px solid #F4D7DE; border-radius: 14px; background: #fff; }
 .parsed-record-head { display: flex; align-items: center; gap: 7px; color: var(--green); font-size: 11px; font-weight: 700; }
+.sleep-recap { display:block; width:100%; margin-top:10px; padding:8px 10px; border-radius:10px; color:#66509e; background:#f6f2fc; text-align:left; font-size:12px; line-height:1.6; }
 .parsed-record-head svg { width: 15px; height: 15px; }
 .parsed-record-head time { margin-left:auto; white-space:nowrap; font-weight:500; }
 #recovery-hint { white-space:pre-line; overflow-wrap:anywhere; color:var(--muted); font-size:14px; line-height:1.6; margin:10px 0; }

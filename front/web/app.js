@@ -88,6 +88,10 @@ const journalFields = {
   other: ['发生时间','事项内容','例如：第一次独立翻身'],
 };
 const journalTime = record => record.dateOnly ? '时间未填' : formatTime(record.startAt);
+function wakeReason(sleep) {
+  return sleep.inferredWake?.kind==='feeding'?'按喂奶时间推算':'按活动时间推算';
+}
+
 function recordDisplay(record) {
   if (record.type==='vaccine') {
     const title=[record.vaccineName || '疫苗接种（名称待补充）',record.vaccineDose].filter(Boolean).join(' · ');
@@ -120,8 +124,8 @@ function recordDisplay(record) {
     return {
       title: record.endAt ? (record.note || '睡觉') : '正在睡觉',
       value: durationText(duration, true),
-      subtitle: record.endAt ? '睡眠时长' : '已经睡了',
-      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.source === 'agent' ? ' · 小漪记录' : ''}`,
+      subtitle: record.inferredWake ? '推算时长' : record.endAt ? '睡眠时长' : '已经睡了',
+      detail: `${formatTime(record.startAt)} 入睡${record.endAt ? ` · ${formatTime(record.endAt)} 醒来` : ' · 仍在继续'}${record.inferredWake ? ' · '+wakeReason(record) : record.source === 'agent' ? ' · 小漪记录' : ''}`,
     };
   }
   if (record.type === 'diaper') {
@@ -489,9 +493,11 @@ function bindAccount() {
 
 async function persistRecord(record, editingId) {
   const path = babyPath()+'/records'+(editingId ? '/'+editingId : '');
-  const saved = await write(path,record,editingId ? 'PUT' : 'POST');
+  const baby=state.babyId;
+  const {sleepUpdates=[],...saved} = await write(path,record,editingId ? 'PUT' : 'POST');
+  if (baby!==state.babyId) throw new Error('宝宝已切换，请返回原档案查看');
   locateRecord(saved);
-  updateRecords([saved]);
+  updateRecords([...sleepUpdates,saved]);
   return saved;
 }
 // A previous day's filter or scroll position must not hide a confirmed save.
@@ -513,10 +519,11 @@ function updateRecords(records) {
 }
 async function removeRecord(id) {
   const baby = state.babyId;
-  await write(babyPath()+'/records/'+id,{},'DELETE');
+  const result=await write(babyPath()+'/records/'+id,{},'DELETE');
   if (baby !== state.babyId) return;
   state.growthWindow = null;
-  state.records = state.records.filter(record => record.id !== id);
+  const updates=new Map((result?.sleepUpdates||[]).map(r=>[r.id,r]));
+  state.records = state.records.filter(record => record.id !== id).map(r=>updates.get(r.id)||r);
   if (state.revealId === id) state.revealId = null;
   for (const turn of state.turns) {
     if (turn.recordId !== id && !turn.recordIds?.includes(id)) continue;
@@ -751,7 +758,9 @@ function growthStage(record) {
   return record.type === 'growth' && /^(出生|满月|百天|\d+(个月|周岁))$/.test(record.note) ? record.note : '';
 }
 
-function recordCard(record) {
+function recordCard(record,linkedSleep) {
+  const sleep=linkedSleep || (record.inferredWake && record);
+  const recap=sleep ? `<button class="sleep-recap" data-open-record="${escapeHtml(sleep.id)}">🌙 ${formatTime(sleep.startAt)}–${sleep.startAt.slice(0,10)===sleep.endAt.slice(0,10)?'':sleep.endAt.slice(5,10)+' '}${formatTime(sleep.endAt)} · ${durationText(minutesOf(sleep),true)}<br>${wakeReason(sleep)}，点此调整</button>` : '';
   const milestone = growthStage(record);
   return `
       <div class="parsed-record">
@@ -770,6 +779,7 @@ function recordCard(record) {
           <div><small>${record.type === 'feeding' && record.amountMl ? '奶量' : '时长'}</small><strong>${record.type === 'feeding' && record.amountMl ? `${record.amountMl} ml` : durationText(minutesOf(record), true)}</strong></div>`}
           `}
         </div>`}
+        ${recap}
         <div class="parsed-record-actions"><button data-open-record="${escapeHtml(record.id)}">查看记录</button>${record.type === 'growth' ? '<button data-growth-view>生长曲线</button>' : ''}<button class="undo" data-undo-record="${escapeHtml(record.id)}">撤销这条</button></div>
       </div>`;
 }
@@ -778,6 +788,7 @@ document.addEventListener('visibilitychange',()=>{if (document.hidden) pauseLess
 function renderMessages() {
   pauseLessons();
   const recordsById = new Map(state.records.map(r => [r.id,r]));
+  const sleepByEvent = new Map(state.records.filter(r=>r.inferredWake).map(r=>[r.inferredWake.id,r]));
   const container = $('#messages');
   container.innerHTML = `
     <div class="welcome-block">
@@ -791,7 +802,7 @@ function renderMessages() {
     const missing = message.role === 'assistant' && !message.loading && !readableReply(message.content);
     const records = (message.recordIds || []).map(id => recordsById.get(id)).filter(Boolean);
     const content = missing ? (records.length ? '这条记录已保存。' : '这次没有收到有效回答。') : message.content;
-    const parsed = records.map(recordCard).join('');
+    const parsed = records.map(r=>recordCard(r,sleepByEvent.get(r.id))).join('');
     wrapper.innerHTML = `<span class="message-avatar" role="img" aria-label="${message.role === 'user' ? '我' : '小漪'}">${icon(message.role === 'user' ? 'user' : 'spark')}</span>
       <div class="message-body">
         <div class="message-content">${message.loading ? '<span class="typing">小漪正在回复<i></i><i></i><i></i></span>' : message.role === 'assistant' ? formatReply(content) : escapeHtml(content)}</div>
@@ -871,17 +882,15 @@ async function sendMessage(raw) {
     });
     if (!readableReply(result?.reply) && !result?.record) throw new Error('没有收到有效回答，请再试一次');
     state.retryTurn = null;
-    const {records:batch,record,...savedTurn} = result;
+    const {records:batch,record,sleepUpdates=[],...savedTurn} = result;
     const records = batch || (record ? [record] : []);
     savedTurn.recordIds = records.map(r => r.id);
     state.turns.push(savedTurn);
     library.attach(null);
     if (result.engine) $('#agent-status').textContent = ({lessons:'亲子时光 · 早教课程',web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
     state.messages.pop();
-    if (records.length) {
-      locateRecord(records.at(-1));
-      updateRecords(records);
-    }
+    if (records.length) locateRecord(records.at(-1));
+    if (records.length || sleepUpdates.length) updateRecords([...sleepUpdates,...records]);
     pushMessage('assistant',result.reply,{turnId:result.id,recordIds:savedTurn.recordIds,draft:result.draft});
     renderThreads();
   } catch (error) {

@@ -86,7 +86,7 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     // Drive the real chat transaction with the current test identity. All
     // turns and notes below share the outer rollback, including multi-entry saves.
     process.env.DEEPSEEK_API_KEY = '';
-    const {chat} = await import('../server.js');
+    const {chat,changeRecord} = await import('../server.js');
     const talk = (baby,text,id=randomUUID()) => chat(fn=>fn(db),baby,{text,id,threadId:randomUUID()});
     const batch = '2026年10月12日上午九点半打了乙肝疫苗，2026年10月13号做了体检，身高60厘米，体重9斤，头围39厘米';
     const key = randomUUID();
@@ -107,6 +107,28 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     await rows('delete from baby_record.records where baby_id=$1 and id=$2',[first,saved.records[0].id]);
     assert.doesNotMatch((await talk(first,'上次接种了什么疫苗？')).reply,/乙肝/);
     assert.match((await talk(first,'上次体检结果怎么样？')).reply,/头围39厘米/);
+    // Independent threads for each message, same authorized baby.
+    const start=await talk(second,'他1点开始睡');
+    const feedId=randomUUID();
+    const milk=await talk(second,'2点给他喂了20ml奶粉',feedId);
+    assert.equal(milk.record.amountMl,20);
+    assert.equal(milk.sleepUpdates[0].id,start.record.id);
+    assert.equal(milk.sleepUpdates[0].endAt.slice(11,16),'02:00');
+    assert.equal((await talk(second,'2点给他喂了20ml奶粉',feedId)).record.id,milk.record.id);
+    const wake=await talk(second,'他4点醒了');
+    assert.match(wake.reply,/01:00–02:00.*60 分钟/);
+    assert.equal(wake.record,null);
+    assert.match((await talk(second,'今天睡了多久？')).reply,/60 分钟/);
+    const stored=await rows('select data from baby_record.records where baby_id=$1',[second]);
+    assert.equal(stored.length,2);
+    assert.equal(stored.find(r=>r.data.type==='sleep').data.inferredWake.id,milk.record.id);
+    const at=milk.record.startAt.slice(0,11)+'02:30:00';
+    const edit=await changeRecord(db,second,{startAt:at,endAt:at},milk.record.id);
+    assert.equal(edit.sleepUpdates[0].endAt,at);
+    const undo=await changeRecord(db,second,null,milk.record.id);
+    assert.equal(undo.sleepUpdates[0].endAt,null);
+    const bath=await talk(second,'三点开始洗澡');
+    assert.equal(bath.sleepUpdates[0].endAt.slice(11,16),'03:00');
     await identify('');
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);
     assert.deepEqual(await rows('select * from baby_record.imports'),[]);

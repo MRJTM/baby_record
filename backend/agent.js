@@ -1,3 +1,4 @@
+import { asleepDuringFeed, wakeReply } from './sleep.js';
 import { lessonPrefix } from './lessons.js';
 import { journalMessage, recallNotes, canSaveNote, saveJournal, journalPrefix } from './journal.js';
 import { growthMessage, growthTopic } from './growth.js';
@@ -83,13 +84,12 @@ function dateTimeFrom(time, base = new Date()) {
   return `${dayKey(base)}T${pad(time.hour)}:${pad(time.minute)}:00`;
 }
 
-// A diaper change is a complete event on its own. Match the whole statement
-// so a question, a future plan or a second activity cannot become an entry.
-export function diaperChange(text, now) {
-  if (!/尿布|尿裤|尿不湿|拉拉裤|尿片/.test(text)) return null;
+function timedPhrase(text,now) {
   let phrase=spokenNumbers(text.normalize('NFKC').replace(/[\s,。!呃嗯啊]/g,''));
   const clock=calendar(now);
   let at=clock.today+'T'+clock.time;
+  // Keep a milk amount adjacent to the hour out of the minute field.
+  phrase=phrase.replace(/点(?=\d{1,3}(?:ml|毫升))/i,'点 ');
   const when=phrase.match(/(今天|昨天|前天|昨晚|今晚)?(早上|上午|凌晨|下午|傍晚|晚上)?(?:[01]?\d|2[0-3])(?:点|时|:)(?:半|[0-5]?\d分?)?(?!\d)/);
   const ago=phrase.match(/(\d{1,3})(分钟|小时)前/);
   if (when) {
@@ -97,7 +97,7 @@ export function diaperChange(text, now) {
     if (!time) return null;
     const day=when[1]==='前天'?clock.before:/昨天|昨晚/.test(when[1])?clock.yesterday:clock.today;
     at=day+'T'+pad(time.hour)+':'+pad(time.minute)+':00';
-    phrase=phrase.replace(when[0],'');
+    phrase=phrase.replace(when[0],'').trim();
   } else if (ago) {
     const delta=Number(ago[1])*(ago[2]==='小时'?60:1);
     if (delta>1440) return null;
@@ -105,6 +105,41 @@ export function diaperChange(text, now) {
     at=previous.today+'T'+previous.time;
     phrase=phrase.replace(ago[0],'');
   }
+  return {phrase,at,explicit:!!(when||ago)};
+}
+
+// Recognize standalone statements before sending history to the model.
+// A wake is an update intent, never a second inferred sleep interval.
+function sleepStatement(text,now) {
+  if (!/醒|睡|起床|入眠|奶|毫升|ml|洗澡|玩耍|练趴/i.test(text)) return;
+  const parsed=timedPhrase(text,now);
+  if (!parsed) return;
+  const {phrase,at,explicit}=parsed;
+  const action=phrase.replace(/(?:的时候|时分)/,'')
+    .replace(/^(?:请)?(?:帮我)?(?:记录一下|记录|记一下|记一笔|补记)?/,'')
+    .replace(/^(?:今天|现在|刚才|刚刚|刚)?(?:我家)?(?:小宝宝|宝宝|孩子|他|她|宝贝)?(?:刚才|刚刚|刚|现在|已经|又)?/,'');
+  const event=(record,reply)=>({engine:'records',record:{startAt:at,...record},reply});
+  if (/^(?:刚刚|已经|睡到|才|就|也|终于|刚才|刚)*(?:睡醒|醒来|醒过来|醒|起床|结束睡眠)(?:了|啦|了呀|了哦)?$/.test(action))
+    return {engine:'records',record:null,wakeAt:at,reply:wakeReply(null)};
+  if (/^(?:开始睡觉?|入睡|睡着|睡下|入眠|睡了|开始小睡|开始午睡|再次入睡|再次睡着)(?:了|啦)?$/.test(action))
+    return event({type:'sleep',endAt:null},'入睡时间 **'+at.slice(11,16)+'**。');
+  if (/^(?:开始|正在)(?:洗澡|玩耍|练趴)(?:了)?$/.test(action))
+    return event({type:'other',note:text},'已记下这次活动。');
+  const asleep=asleepDuringFeed(text);
+  if (!explicit && !asleep && !/奶粉|配方奶/.test(action)) return;
+  const feed=action.replace(/(?:宝宝)?(?:喝的)?(?:是)?(?:梦奶|迷糊奶|没醒|没有醒|还在睡|睡着了?|睡梦中|边睡边)/g,'')
+    .match(/^(?:我)?(?:给(?:他|她|宝宝|孩子))?(?:喂了?|喝了?|吃了?|瓶喂了?)?(?:奶粉)?(\d{1,3})(?:ml|毫升)(?:奶粉|配方奶|奶)?$/i);
+  if (feed && Number(feed[1])>0) return event({type:'feeding',feedingMethod:'bottle',amountMl:Number(feed[1]),endAt:at,note:asleep?'睡中喂奶，未醒':''},
+    '已记下 **'+at.slice(11,16)+'** 瓶喂 **'+feed[1]+' ml**。');
+}
+
+// A diaper change is a complete event on its own. Match the whole statement
+// so a question, a future plan or a second activity cannot become an entry.
+export function diaperChange(text, now) {
+  if (!/尿布|尿裤|尿不湿|拉拉裤|尿片/.test(text)) return null;
+  const parsed=timedPhrase(text,now);
+  if (!parsed) return null;
+  const {phrase,at}=parsed;
   const action=phrase.replace(/^(?:请)?(?:帮我)?(?:记录一下|记录|记一下|记一笔|补记)?/,'')
     .replace(/^(?:今天|现在|刚才|刚刚|刚)?(?:给|为)?(?:小宝宝|宝宝|孩子)?(?:刚才|刚刚|刚|现在)?/,'');
   const match=action.match(/^(?:更?换(?:了|过|好|好了)?(?:一|1)?(?:次|个|片|条|张|下)?(?:纸尿裤|尿不湿|拉拉裤|尿布|尿裤|尿片)(?:了)?|(?:纸尿裤|尿不湿|拉拉裤|尿布|尿裤|尿片)(?:换好了|换了|一次))(?:有|是)?(小便|尿了|大便|便便|大小便(?:都有)?|小便和大便|大便和小便)?$/);
@@ -337,6 +372,9 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
   const tools=createAssistant(context);
   // Only app code can request a draft, retrieve private source documents or
   // look up free-text notes. Never offer these handlers to a model tool call.
+  tools.add('sleep_statement',()=>sleepStatement(text,now));
+  const sleep=!imageId && await tools.call('sleep_statement');
+  if (sleep) return sleep;
   tools.add('diaper_draft',()=>diaperChange(text,now));
   tools.add('journal',()=>journalMessage(baby,thread,text,clock));
   tools.add('recall_notes',()=>recallNotes(baby,text,clock,toolCompletion));
@@ -415,7 +453,7 @@ async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
 多个要点用逐行的 "- " 列表，步骤用 "1. " 编号列表。对比多项数据或用户要求表格时用带表头和分隔行的 Markdown 表格，优先 2 至 3 列。例子：| 项目 | 汇总 |\\n| --- | --- |\\n| 瓶喂 | 数据 |。表格前后换行。简短确认无需列表或表格。
 只使用提供的真实数据。无法从今日摘要或当前对话确定的内容要说明缺失，不编造时间、次数或明细。
 如果用户的话包含可确定的宝宝行为，把 record 填成对象并保存：{"type":"feeding|sleep|diaper|vaccine|other","startAt":"YYYY-MM-DDTHH:mm:ss","endAt":"YYYY-MM-DDTHH:mm:ss或null","feedingMethod":"breast|bottle或null","amountMl":数字或null,"side":"left|right|both或null","diaperKind":"wet|dirty|mixed或null","note":"备注"}。
-母乳亲喂对应 breast，瓶喂对应 bottle；用户没说奶量时 amountMl 必须为 null，不得估算。只有开始时间、仍在持续的睡眠，endAt 为 null。
+母乳亲喂对应 breast，瓶喂对应 bottle；用户没说奶量时 amountMl 必须为 null，不得估算。只有开始时间、仍在持续的睡眠，endAt 为 null。仅报告醒来时不推测入睡时间，不创建新睡眠。睡中喂奶、梦奶仍属于 feeding，不创建睡眠。
 “刚才”“刚刚”“现在”和没有提供时间的单次活动，直接使用消息时间 ${clock.today}T${clock.time}，不要追问时间。换尿布没有说大小便时 diaperKind 必须为 null，仍应记录。明确指定了其他时间但有歧义时，才追问缺少的信息。只有返回完整 record 时才能确认新增记录，数据库保存成功后界面会显示记录卡片。
 用户简短陈述已经发生的吃奶、睡眠、换尿布等就是记账请求，不需要说“帮我记录”。没有明确时间但描述当下或刚完成的事件，使用当前本地时间，并在回复中说明。说了持续时长和开始时间时要算出结束时间。中文数字和阿拉伯数字同样处理。
 只处理最后一条消息中的新事件，不能重记历史。是否保存以系统返回的记录卡片为准。不允许只在文字中写“已记录”却返回空 record。普通问答 record 为 null。reply 必须是非空的中文正文，直接回答问题，不要只给确认语。回答温柔、简洁、具体，不替代医生，不做疾病诊断；遇到危险症状应建议及时就医。`;
@@ -466,6 +504,9 @@ async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
         if (r.endAt!=null) r.endAt=r.type==='sleep' || r.feedingMethod==='breast'?null:at;
         if (changed && /[0-9]{1,2}[:：点]|几点|时间|何时/.test(answer.reply)) answer.reply='已按 **'+clock.time.slice(0,5)+'** 记录这次活动。';
       }
+      // A wake-only message must never let the model invent a new sleep.
+      if (r.type==='sleep' && /醒|起床/.test(text) &&
+          !/入睡|开始睡|睡着|睡了|睡到|睡至|睡觉|小时|分钟/.test(text)) return null;
       if (!['feeding','diaper','sleep'].includes(r.type) || !validTime(r.startAt) ||
           (r.endAt != null && (!validTime(r.endAt) || Date.parse(r.endAt) < Date.parse(r.startAt)))) return null;
       if (/疫苗|接种|体检|儿保/.test(text) || notNew.test(text) || (question.test(text) && !writeRequest.test(text))) return null;

@@ -1,3 +1,4 @@
+import { asleepDuringFeed, preserveSleepEdit, syncSleep } from './sleep.js';
 import { readLessons } from './lessons.js';
 import { playback } from './playback.js';
 import { validVaccineName, vaccineDetails } from './vaccine.js';
@@ -204,17 +205,36 @@ async function readBaby(db, id) {
   return baby;
 }
 
-async function save(db, baby, input, id) {
+async function lockBaby(db,baby) {
+  const found=await db.query('select id from baby_record.babies where id=$1 for update',[baby]);
+  if (!found.rowCount) fail(404,'没有找到这个宝宝');
+}
+
+export async function changeRecord(db,baby,input,id) {
+  await lockBaby(db,baby);
+  if (!input) {
+    const {rows:[deleted]}=await db.query('delete from baby_record.records where baby_id=$1 and id=$2 returning data',[baby,id]);
+    if (!deleted) fail(404,'没有找到这条记录');
+    const {sleepUpdates}=await syncSleep(db,baby,{removed:deleted.data});
+    return {ok:true,sleepUpdates};
+  }
+  const previous=id && (await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id])).rows[0]?.data;
+  if (id && !previous) fail(404,'没有找到这条记录');
+  const record=await save(db,baby,input,previous);
+  const {saved=record,sleepUpdates}=await syncSleep(db,baby,{saved:record,removed:previous});
+  return {record:saved,sleepUpdates};
+}
+
+async function save(db, baby, input, previous) {
   if (input.type === 'growth' || journalTypes.includes(input.type)) {
     const {rows:[profile]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1",[baby]);
     if (!profile || String(input.startAt).slice(0,10) < profile.birth) fail(400,'日期不能早于宝宝的生日');
   }
-  if (id) {
-    const {rows:[previous]} = await db.query('select data from baby_record.records where baby_id=$1 and id=$2 for update',[baby,id]);
-    if (!previous) fail(404,'没有找到这条记录');
-    const record = normalizeRecord(input,previous.data);
-    if (previous.data.chatTurnId) record.chatTurnId = previous.data.chatTurnId;
-    await db.query('update baby_record.records set data=$3 where baby_id=$1 and id=$2',[baby,id,record]);
+  if (previous) {
+    const record = normalizeRecord(input,previous);
+    preserveSleepEdit(record,previous);
+    if (previous.chatTurnId) record.chatTurnId = previous.chatTurnId;
+    await db.query('update baby_record.records set data=$3 where baby_id=$1 and id=$2',[baby,previous.id,record]);
     return record;
   }
   const record = normalizeRecord(input);
@@ -243,6 +263,7 @@ export async function chat(session, babyId, body) {
   const existing = baby.turns.find(turn => turn.id === id);
   if (existing) return {
     ...existing, record:baby.records.find(record => record.id === existing.recordId),
+    sleepUpdates:baby.records.filter(r=>r.type==='sleep' && r.id!==existing.recordId),
     records:existing.recordIds && baby.records.filter(r => existing.recordIds.includes(r.id)),
   };
   // Do not hold an open database transaction while waiting for the model.
@@ -256,7 +277,7 @@ export async function chat(session, babyId, body) {
   })});
   if (!result.reply?.trim()) fail(502,'小漪没有返回内容，请再试一次');
   return session(async db => {
-    let record = null, records;
+    let record = null, records, sleepUpdates;
     if (result.records) {
       const {rows:[current]} = await db.query("select profile->>'birthDate' as birth from baby_record.babies where id=$1 for update",[babyId]);
       if (current?.birth !== baby.profile.birthDate) fail(409,'宝宝的出生日期已变化，请刷新后重试');
@@ -267,15 +288,23 @@ export async function chat(session, babyId, body) {
       await db.query(`insert into baby_record.records(baby_id,id,data)
         select $1, item->>'id', item from jsonb_array_elements($2::jsonb) item`,[babyId,JSON.stringify(records)]);
       record = records.at(-1);
+    } else if (result.wakeAt) {
+      await lockBaby(db,babyId);
+      const wake=await syncSleep(db,babyId,{wakeAt:result.wakeAt});
+      sleepUpdates=wake.sleepUpdates;
+      result.reply=wake.reply;
     } else if (result.record) {
-      record = await save(db,babyId,{...result.record,source:'agent'});
+      const input={...result.record,source:'agent'};
+      if (input.type==='feeding' && asleepDuringFeed(text) && !asleepDuringFeed(input.note || ''))
+        input.note='睡中喂奶，未醒 '+(input.note || '');
+      ({record,sleepUpdates}=await changeRecord(db,babyId,input));
     }
     const {rows:[turn]} = await db.query(`insert into baby_record.chat_turns
       (baby_id,thread_id,id,question,answer,record_id) values ($1,$2,$3,$4,$5,$6)
       returning created_at as time`,[babyId,threadId,id,text,result.reply,record?.id ?? null]);
     await linkSources(db,babyId,id,result.sources);
     return reviewTurn({ ...turn, id, threadId, imageIds:result.sources?.map(i=>i.id), question:text, reply:result.reply, recordId:record?.id, record,
-      records,recordIds:records?.map(r => r.id),engine:result.engine });
+      records,sleepUpdates,recordIds:records?.map(r => r.id),engine:result.engine });
   });
 }
 
@@ -356,12 +385,11 @@ async function api(req,res,url) {
     if (!resource && method === 'PUT') return (await db.query(
       'update baby_record.babies set profile=profile || $2::jsonb where id=$1 returning id,profile',[baby,profile(body)])).rows[0];
     if (resource === 'records') {
-      if ((!id && method === 'POST') || (id && method === 'PUT')) return save(db,baby,{...body,source:'manual'},id);
-      if (id && method === 'DELETE') {
-        const removed = await db.query('delete from baby_record.records where baby_id=$1 and id=$2',[baby,id]);
-        if (!removed.rowCount) fail(404,'没有找到这条记录');
-        return {ok:true};
+      if ((!id && method === 'POST') || (id && method === 'PUT')) {
+        const {record,sleepUpdates}=await changeRecord(db,baby,{...body,source:'manual'},id);
+        return {...record,sleepUpdates};
       }
+      if (id && method === 'DELETE') return changeRecord(db,baby,null,id);
     }
     fail(404,'接口不存在');
   });
