@@ -317,7 +317,7 @@
       <section class="view view-records" id="view-records" aria-label="日常记录">
         <div class="records-page">
           <div class="page-intro">
-            <div><span class="section-kicker">每一天都有迹可循</span><h2>日常记录</h2><p>按日期查看宝宝的日常、接种和体检记录。</p></div>
+            <div><span class="section-kicker">每一天都有迹可循</span><h2>日常记录</h2><p>按日期或类别查看宝宝的记录。</p></div>
             <button class="button primary" data-action="add-record"><svg><use href="#i-plus"></use></svg>新增记录</button>
           </div>
 
@@ -325,6 +325,7 @@
             <button class="icon-button" id="previous-day" aria-label="前一天"><svg><use href="#i-left"></use></svg></button>
             <button class="date-display" id="date-display" aria-label="回到今天"><svg><use href="#i-calendar"></use></svg><span><strong id="record-date-title">今天</strong><small id="record-date-full"></small></span></button>
             <button class="icon-button" id="next-day" aria-label="后一天"><svg><use href="#i-right"></use></svg></button>
+            <button class="today-button hidden" id="record-scope">全部日期</button>
             <button class="today-button" id="back-today">回到今天</button>
           </div>
 

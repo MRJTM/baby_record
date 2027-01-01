@@ -198,7 +198,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .date-display { display: flex; align-items: center; gap: 10px; min-width: 180px; text-align: left; }
 .date-display > svg { width: 18px; height: 18px; color: var(--pink); }
 .date-display strong { display: block; font-size: 13px; }
-.date-display small { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
+.date-display small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
 .today-button { margin-left: auto; padding: 7px 11px; border-radius: 8px; color: var(--pink-deep); background: var(--pink-faint); font-size: 10px; font-weight: 700; }
 .record-summary-strip { display:grid; grid-template-columns:1fr 1.1fr 1.2fr 1fr; margin-top:20px; padding:17px 0; border-radius:18px; background:linear-gradient(115deg,#fff0ef,#fff3f7); text-align:center; }
 .strip-item { min-width:0; padding:0 12px; }
@@ -210,6 +210,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .record-filters button { flex: none; padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font-size: 10px; }
 .record-filters button.active { border-color: #F5B4C3; background: var(--pink-soft); color: var(--pink-deep); font-weight: 700; }
 .records-timeline { margin-top: 18px; }
+#record-scope { min-height:36px; font-size:12px; white-space:nowrap; }
+.record-day + .record-day { margin-top:10px; border-top:1px solid var(--line); }
+.record-day-heading { width:100%; display:flex; align-items:center; gap:8px; min-height:44px; margin-bottom:4px; text-align:left; }
+.record-day-heading time { font-size:14px; font-weight:700; color:var(--ink); }
+.record-day-heading span { font-size:12px; font-weight:500; color:var(--muted); }
+.record-day-heading small { display:flex; align-items:center; gap:2px; margin-left:auto; color:var(--pink-deep); font-size:12px; font-weight:600; }
+.record-day-heading svg { width:14px; height:14px; }
+.record-day .journal .record-time small { display:none; }
 .timeline-day-empty { padding: 65px 20px; text-align: center; color: var(--muted); }
 .timeline-day-empty .empty-icon { width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 15px; border-radius: 20px; background: var(--pink-faint); font-size: 27px; }
 .timeline-day-empty h3 { color: var(--ink); font-size: 15px; }
@@ -727,7 +735,8 @@ button:disabled { opacity:.55; cursor:wait; }
 .record-row.checkup .record-dot { background:var(--green); box-shadow:0 0 0 1px #addbcf; }
 .record-row.vaccine .record-type-icon { background:#eef4ff; }
 .record-row.vaccine .record-dot { background:#6791d5; box-shadow:0 0 0 1px #b5ccf1; }
-.journal .record-time strong { font-size:12px; }
+.journal .record-time strong { font-size:12px; white-space:nowrap; }
+@media(max-width:700px) { .record-row.journal { grid-template-columns:50px 18px minmax(0,1fr); } }
 .record-type-picker button { display:flex; align-items:center; justify-content:center; gap:4px; min-height:44px; padding:7px 1px; font-size:13px; }
 .record-type-picker button span { margin:0; font-size:16px; }
 @media(max-width:700px) {

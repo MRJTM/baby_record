@@ -25,8 +25,8 @@ const state = {
   records: [],
   user: null, babies: [], babyId: null, profile: {}, turns: [],
   view: 'agent',
-  selectedDate: dayKey(),
-  filter: 'all',
+  selectedDate: dayKey(), followToday:true,
+  filter: 'all', recordHistory:false,
   range: 7,
   metric: 'milk',
   formType: 'feeding',
@@ -379,7 +379,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
 function activateBaby(baby) {
   library.reset(baby.images || []);
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
-    selectedDate:dayKey(), filter:'all', revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
+    selectedDate:dayKey(), followToday:true, filter:'all', recordHistory:false, revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
   $('#chat-input').value = '';
@@ -502,14 +502,18 @@ async function persistRecord(record, editingId) {
   const baby=state.babyId;
   const {sleepUpdates=[],...saved} = await write(path,record,editingId ? 'PUT' : 'POST');
   if (baby!==state.babyId) throw new Error('宝宝已切换，请返回原档案查看');
-  locateRecord(saved);
+  // Keep the current history open when editing or adding a matching item.
+  if (state.view==='records' && state.recordHistory && state.filter===saved.type) state.revealId=saved.id;
+  else locateRecord(saved);
   updateRecords([...sleepUpdates,saved]);
   return saved;
 }
 // A previous day's filter or scroll position must not hide a confirmed save.
 function locateRecord(record) {
   state.selectedDate = record.startAt.slice(0,10);
+  state.followToday = state.selectedDate === dayKey();
   state.filter = 'all';
+  state.recordHistory = false;
   state.revealId = record.id;
 }
 function updateRecords(records) {
@@ -941,7 +945,29 @@ function renderHomeRail() {
 }
 
 /* ================= 记录页 ================= */
+const historyCategories = new Set(['growth','vaccine','checkup','medication','other']);
+const recordWeekdays = ['周日','周一','周二','周三','周四','周五','周六'];
+
+function chooseRecordFilter(filter) {
+  // Keep an explicitly chosen day when narrowing a day's records. Leaving a
+  // multi-day view for a routine category starts a fresh view of today.
+  if (historyCategories.has(state.filter) && filter!=='all' && !historyCategories.has(filter)) state.followToday=true;
+  state.filter=filter;
+  state.recordHistory=historyCategories.has(filter);
+  state.revealId=null;
+  renderRecords();
+}
+
+function showRecordDay(day) {
+  state.selectedDate=day;
+  state.followToday=day===dayKey();
+  state.recordHistory=false;
+  state.revealId=null;
+  renderRecords();
+}
+
 function renderRecordSummary() {
+  if (state.recordHistory) return;
   const summary = summaryFor(state.selectedDate);
   $('#record-summary-strip').innerHTML = `
     <div class="strip-item"><span>喂养</span><strong>${summary.feedCount}<small>次</small></strong></div>
@@ -951,26 +977,45 @@ function renderRecordSummary() {
 }
 
 function renderRecords() {
+  if (state.followToday) state.selectedDate=dayKey();
   const date = new Date(`${state.selectedDate}T12:00:00`);
   const isToday = state.selectedDate === dayKey();
-  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  $('#record-date-title').textContent = isToday ? '今天' : `${date.getMonth() + 1}月${date.getDate()}日`;
-  $('#record-date-full').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${weekdays[date.getDay()]}`;
-  $('#back-today').classList.toggle('hidden', isToday);
+  const history=state.recordHistory;
+  const canExpand=historyCategories.has(state.filter);
+  const records=(history ? state.records : recordsOn(state.selectedDate))
+    .filter(r=>state.filter==='all' || r.type===state.filter)
+    .sort((a,b)=>b.startAt.localeCompare(a.startAt));
+  const label=TYPE_META[state.filter]?.name;
+  $('#record-date-title').textContent = history ? '全部日期' : isToday ? '今天' : `${date.getMonth()+1}月${date.getDate()}日`;
+  $('#record-date-full').textContent = history ? `${label} · 共 ${records.length} 条`
+    : `${date.getFullYear()} 年 ${date.getMonth()+1} 月 ${date.getDate()} 日 · ${recordWeekdays[date.getDay()]}`;
+  $('#date-display').setAttribute('aria-label',history ? '按天查看' : '回到今天');
+  $('#previous-day').classList.toggle('hidden',history);
+  $('#next-day').classList.toggle('hidden',history);
+  $('#back-today').classList.toggle('hidden',isToday || canExpand);
+  $('#record-scope').classList.toggle('hidden',!canExpand);
+  $('#record-scope').textContent=history ? '按天查看' : '全部日期';
+  $('#record-summary-strip').classList.toggle('hidden',history);
   renderRecordSummary();
-  $$('#record-filters button').forEach((button) => button.classList.toggle('active', button.dataset.filter === state.filter));
-
-  const records = recordsOn(state.selectedDate)
-    .filter((record) => state.filter === 'all' || record.type === state.filter)
-    .sort((a, b) => b.startAt.localeCompare(a.startAt));
+  for (const button of $$('#record-filters button')) {
+    const active=button.dataset.filter===state.filter;
+    button.classList.toggle('active',active);
+    button.setAttribute('aria-pressed',String(active));
+  }
   const container = $('#records-timeline');
   if (!records.length) {
+    if (history) {
+      container.innerHTML=`<div class="timeline-day-empty"><div class="empty-icon">${TYPE_META[state.filter].icon}</div>
+        <h3>还没有${label}记录</h3><p>已查看全部日期</p>
+        <button class="button primary" data-action="add-record">${icon('plus')}新增记录</button></div>`;
+      return;
+    }
     container.innerHTML = state.filter !== 'all' && recordsOn(state.selectedDate).length
       ? '<div class="timeline-day-empty"><h3>这一天没有这类记录</h3><button class="button primary" data-action="show-all">查看当天全部记录</button></div>'
       : `<div class="timeline-day-empty"><div class="empty-icon">🌱</div><h3>这一天还没有记录</h3><p>手动补一条，或者回到首页告诉小漪。</p><button class="button primary" data-action="add-record">${icon('plus')}新增记录</button></div>`;
     return;
   }
-  container.innerHTML = records.map((record) => {
+  const row = (record) => {
     const display = recordDisplay(record);
     const journal = journalFields[record.type];
     return `<div class="record-row ${record.type}${journal?' journal':''}">
@@ -983,7 +1028,22 @@ function renderRecords() {
         <span class="record-edit">${icon('edit')}</span>
       </button>
     </div>`;
-  }).join('');
+  };
+  if (history) {
+    const days=new Map();
+    for (const record of records) {
+      const day=record.startAt.slice(0,10);
+      if (!days.has(day)) days.set(day,[]);
+      days.get(day).push(record);
+    }
+    container.innerHTML=Array.from(days,([day,entries])=>{
+      const d=new Date(day+'T12:00:00');
+      const title=`${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`;
+      return `<section class="record-day"><h3><button class="record-day-heading" data-record-day="${escapeHtml(day)}">
+        <time datetime="${escapeHtml(day)}">${title}</time><span>${recordWeekdays[d.getDay()]}</span>
+        <small>查看当天${icon('right')}</small></button></h3>${entries.map(row).join('')}</section>`;
+    }).join('');
+  } else container.innerHTML=records.map(row).join('');
   if (state.view === 'records' && state.revealId) {
     const target = $$('[data-edit-record]',container).find(el => el.dataset.editRecord === state.revealId);
     state.revealId = null;
@@ -1057,7 +1117,8 @@ function openRecordDialog(id = null, turn = null, initialType = 'feeding') {
   $('#delete-record span').textContent = '删除';
   const start = record ? parseDate(record.startAt) : now;
   const end = record?.endAt ? parseDate(record.endAt) : null;
-  $('#field-date').value = record ? record.startAt.slice(0, 10) : state.view === 'analytics' ? dayKey() : state.selectedDate;
+  const defaultDay = state.view === 'analytics' || state.recordHistory ? dayKey() : state.selectedDate;
+  $('#field-date').value = record ? record.startAt.slice(0, 10) : defaultDay;
   $('#field-height').value = record?.heightCm ?? '';
   $('#field-weight').value = record?.weightKg ?? '';
   $('#field-start').value = record?.dateOnly ? '' : `${pad(start.getHours())}:${pad(start.getMinutes())}`;
@@ -1341,11 +1402,22 @@ function bindEvents() {
     }
   });
   $$('#quick-prompts button').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
-  $('#previous-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), -1)); renderRecords(); });
-  $('#next-day').addEventListener('click', () => { state.selectedDate = dayKey(addDays(new Date(`${state.selectedDate}T12:00:00`), 1)); renderRecords(); });
-  $('#back-today').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });
-  $('#date-display').addEventListener('click', () => { state.selectedDate = dayKey(); renderRecords(); });
-  $$('#record-filters button').forEach((button) => button.addEventListener('click', () => { state.filter = button.dataset.filter; renderRecords(); }));
+  const shiftDay=delta=>showRecordDay(dayKey(addDays(new Date(state.selectedDate+'T12:00:00'),delta)));
+  $('#previous-day').addEventListener('click',()=>shiftDay(-1));
+  $('#next-day').addEventListener('click',()=>shiftDay(1));
+  $('#back-today').addEventListener('click',()=>showRecordDay(dayKey()));
+  $('#date-display').addEventListener('click',()=>showRecordDay(dayKey()));
+  $('#record-scope').addEventListener('click',()=>{
+    if (state.recordHistory) showRecordDay(dayKey());
+    else chooseRecordFilter(state.filter);
+  });
+  $('#records-timeline').addEventListener('click',event=>{
+    const day=event.target.closest('[data-record-day]')?.dataset.recordDay;
+    if (!day) return;
+    showRecordDay(day);
+    $('#view-records').scrollTop=0;
+  });
+  $$('#record-filters button').forEach(button=>button.addEventListener('click',()=>chooseRecordFilter(button.dataset.filter)));
   $$('#range-switch button').forEach((button) => button.addEventListener('click', () => { state.range = Number(button.dataset.range); renderAnalytics(); }));
   $$('#metric-switch button').forEach((button) => button.addEventListener('click', () => { state.metric = button.dataset.metric; renderAnalytics(); }));
   $$('#record-type-picker button').forEach((button) => button.addEventListener('click', () => { state.formType = button.dataset.type; updateRecordForm(); }));
@@ -1372,7 +1444,10 @@ function bindEvents() {
   window.addEventListener('hashchange', () => switchView(location.hash.slice(1) || 'agent'));
   setInterval(() => {
     if (!state.babyId) return;
-    if (state.view === 'records') renderRecordSummary();
+    if (state.view === 'records') {
+      if (state.followToday && state.selectedDate!==dayKey()) renderRecords();
+      else renderRecordSummary();
+    }
     renderHomeRail();
   }, 30000);
 }
