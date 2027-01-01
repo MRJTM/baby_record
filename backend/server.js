@@ -1,4 +1,5 @@
 import { asleepDuringFeed, preserveSleepEdit, syncSleep } from './sleep.js';
+import { readGuides } from './book.js';
 import { readLessons } from './lessons.js';
 import { playback } from './playback.js';
 import { validVaccineName, vaccineDetails } from './vaccine.js';
@@ -275,7 +276,7 @@ export async function chat(session, babyId, body) {
   };
   // Do not hold an open database transaction while waiting for the model.
   if (body.imageId && !baby.images.some(i=>i.id===body.imageId && i.enabled)) fail(404,'资料不可用，请重新选择');
-  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,lessons:()=>session(readLessons),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
+  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,book:()=>session(readGuides),lessons:()=>session(readLessons),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
     const {rows} = await db.query(`select data from baby_record.records
       where baby_id=$1 and account_id=baby_record.owner_id()
       and data->>'startAt' >= $2 and data->>'startAt' < $3
@@ -358,6 +359,15 @@ async function api(req,res,url) {
   }
   if (!token) fail(401,'请先登录');
   if (!validId(account)) fail(401,'请刷新后重试');
+  const figure=route.match(/^\/api\/book\/figures\/([1-9]\d{0,2}-[1-9])$/);
+  if (figure && method==='GET') {
+    const image=await session(async db=>{
+      const {rows}=await db.query('select image_webp from baby_record.book_figures where figure_id=$1',[figure[1]]);
+      return rows[0]?.image_webp;
+    });
+    if (!image) fail(404,'没有找到这张插图');
+    return send(res,200,{webp:image.toString('base64')});
+  }
   const lesson=route.match(/^\/api\/lessons\/(\d{3})$/);
   if (lesson && method==='GET') {
     try {

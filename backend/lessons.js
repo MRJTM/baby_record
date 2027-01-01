@@ -24,7 +24,7 @@ function number(s) {
   const [a,b]=s.replaceAll('两','二').split('十');
   return b===undefined ? digits.indexOf(a) : (a?digits.indexOf(a):1)*10+(b?digits.indexOf(b):0);
 }
-function requestedAge(q) {
+export function requestedAge(q) {
   const m=q.match(/(\d+|[零一二三四五六七八九十两]{1,3})(?:个?月(?:龄|大)?|岁)/);
   if (m) return number(m[1])*(m[0].endsWith('岁')?12:1);
   if (/新生儿|刚出生|未满月|没满月/.test(q)) return 0;

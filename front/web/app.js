@@ -693,6 +693,42 @@ async function toggleLesson(button) {
   } finally { button.disabled=false; }
 }
 
+// Reuse image requests across re-renders only for this in-memory login.
+const bookImages = new WeakMap();
+function loadFigure(user,id) {
+  if (!bookImages.has(user)) bookImages.set(user,new Map());
+  const recent=bookImages.get(user);
+  if (!recent.has(id)) {
+    if (recent.size>=10) recent.delete(recent.keys().next().value);
+    const pending=request('/book/figures/'+id,{signal:AbortSignal.timeout?.(15000)})
+      .catch(error=>{ recent.delete(id); throw error; });
+    recent.set(id,pending);
+  }
+  return recent.get(id);
+}
+async function showBookFigure(button) {
+  const account=state.user?.id;
+  if (!account || !button.isConnected || button.disabled || button.querySelector('img')) return;
+  button.disabled=true;
+  try {
+    const data=await loadFigure(state.user,button.dataset.figure);
+    if (!button.isConnected || state.user?.id!==account) return;
+    const img=new Image();
+    img.alt=button.dataset.title+' · 书中示范';
+    img.src='data:image/webp;base64,'+data.webp;
+    await img.decode();
+    if (button.isConnected && state.user?.id===account) button.replaceChildren(img);
+  } catch {
+    button.textContent='插图加载失败，点此重试';
+  } finally { button.disabled=false; }
+}
+const bookObserver=typeof IntersectionObserver!=='undefined' && new IntersectionObserver(entries=>{
+  for (const entry of entries) if (entry.isIntersecting) {
+    bookObserver.unobserve(entry.target);
+    showBookFigure(entry.target);
+  }
+},{rootMargin:'120px'});
+
 function formatReply(content) {
   const lines = content.replace(/\r\n?/g,'\n').split('\n');
   const blocks = [];
@@ -719,6 +755,13 @@ function formatReply(content) {
   }
   while (i < lines.length) {
     const line = lines[i].trim();
+    const figure=content.startsWith('成长手册 · ') && line.match(/^书中插图 ([1-9]\d{0,2})-([1-9]) · (.{1,50})$/);
+    if (figure) {
+      const [,page,num,title]=figure;
+      blocks.push('<figure class="book-art"><button data-figure="'+page+'-'+num+'" data-title="'+escapeHtml(title)+'" aria-label="查看'+escapeHtml(title)+'插图" aria-expanded="false">正在加载插图…</button><figcaption>'+escapeHtml(title)+' · 第'+page+'页</figcaption></figure>');
+      i++;
+      continue;
+    }
     const clip = content.startsWith('亲子时光 · ') && lessonButton(line);
     if (clip) { blocks.push(clip); i++; continue; }
     const source = line.match(/^\[来源 · ([a-z0-9.-]+)\]\((https:\/\/[^\s()]+)\)$/i);
@@ -825,6 +868,11 @@ function renderMessages() {
     container.appendChild(wrapper);
   }
   library.previews(container);
+  if (bookObserver) bookObserver.disconnect();
+  for (const button of $$('[data-figure]',container)) {
+    if (bookObserver) bookObserver.observe(button);
+    else showBookFigure(button);
+  }
   if (lessonObserver) {
     lessonObserver.disconnect();
     for (const button of $$('[data-lesson]',container)) lessonObserver.observe(button);
@@ -897,7 +945,7 @@ async function sendMessage(raw) {
     savedTurn.recordIds = records.map(r => r.id);
     state.turns.push(savedTurn);
     library.attach(null);
-    if (result.engine) $('#agent-status').textContent = ({lessons:'亲子时光 · 早教课程',web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
+    if (result.engine) $('#agent-status').textContent = ({book:'成长手册 · 图文早教',lessons:'亲子时光 · 早教课程',web:'DeepSeek · 联网',records:'宝宝记录',growth:'生长记录',deepseek:'DeepSeek',library:'宝宝资料库',profile:'宝宝资料'})[result.engine] || '本地解析';
     state.messages.pop();
     if (records.length) locateRecord(records.at(-1));
     if (records.length || sleepUpdates.length) updateRecords([...sleepUpdates,...records]);
@@ -1380,6 +1428,12 @@ function bindEvents() {
   });
   $('#new-chat').onclick = () => selectThread();
   $('#messages').addEventListener('click', event => {
+    const figure = event.target.closest('[data-figure]');
+    if (figure) {
+      if (!figure.querySelector('img')) showBookFigure(figure);
+      else figure.setAttribute('aria-expanded',String(figure.getAttribute('aria-expanded')!=='true'));
+      return;
+    }
     const lesson = event.target.closest('[data-lesson]');
     if (lesson) { toggleLesson(lesson); return; }
     const id = event.target.closest('[data-ask-again]')?.dataset.askAgain;
