@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 
 // Run with npm test. The fixture lives entirely inside a rolled-back transaction.
-test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', async () => {
+test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', async t => {
   const pooled=process.env.BABY_DB_HOST.endsWith('.pooler.supabase.com');
   const db = new pg.Client({
     host: process.env.BABY_DB_HOST, port:pooled?6543:5432, database: 'postgres',
@@ -87,6 +87,8 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     // turns and notes below share the outer rollback, including multi-entry saves.
     process.env.DEEPSEEK_API_KEY = '';
     const {chat,changeRecord} = await import('../server.js');
+    // The same-day 03:00 bath must be in the past even during overnight CI.
+    t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-01-02T12:00:00+08:00')});
     const talk = (baby,text,id=randomUUID()) => chat(fn=>fn(db),baby,{text,id,threadId:randomUUID()});
     const batch = '2026年10月12日上午九点半打了乙肝疫苗，2026年10月13号做了体检，身高60厘米，体重9斤，头围39厘米';
     const key = randomUUID();

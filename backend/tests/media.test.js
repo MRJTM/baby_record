@@ -49,3 +49,30 @@ test('care tips respect reader access and separate questions, urgent cases and l
   }
   assert.equal(await careAnswer({...input,text:'睡前仪式',tips:async()=>[]}),undefined);
 });
+
+test('按目录点播原课，查阅内容不参加普通推荐或书中配套示范',async()=>{
+  const reference={...lesson,lesson_no:'437',title:'漂浮的气球',guide:{...lesson.guide,reference:'只供查阅',terms:['镜子','互动']}};
+  const lessons=async()=>[reference,lesson];
+  const young={...baby,profile:{birthDate:'2026-11-01'}};
+  const directory=await ask(young,thread,'4～6 月课程目录',{...options,lessons});
+  assert.match(directory.reply,/课程 37 · 查阅 · 漂浮的气球/);
+  assert.match(directory.reply,/课程 20 · 互动/);
+  const context={...young,turns:[{threadId:thread,question:'4～6 月课程目录',reply:directory.reply}]};
+  for (const q of ['播放第37课','播放4-6月第37课','播放5个月《漂浮的气球》']) {
+    const {reply}=await ask(context,thread,q,{...options,lessons});
+    assert.match(reply,/请勿跟做[\s\S]*替代玩法[\s\S]*原课 437/);
+    assert.doesNotMatch(reply,/示范 437/);
+  }
+  const a=await ask(baby,thread,'5个月的互动视频',{...options,lessons});
+  assert.match(a.reply,/示范 420/);
+  assert.doesNotMatch(a.reply,/437/);
+  const b=await bookAnswer({...options,clock,baby,thread,text:'5个月怎么照镜子？图文加视频',book:async()=>[{...guide,lesson_nos:['437']}],lessons});
+  assert.doesNotMatch(b.reply,/437/);
+  assert.equal(await lessonAnswer({baby,thread,text:'玩气球安全吗？',today:clock.today,load:lessons}),undefined);
+});
+test('课名中的不同和照片不误触换一批或资料库，静音原片有提示',async()=>{
+  for(const title of ['不同的平面','谁的照片？']){
+    const a=await ask(baby,thread,'播放5个月《'+title+'》',{...options,lessons:async()=>[lesson,{...lesson,title,lesson_no:'419',guide:{...lesson.guide,silent:true}}]});
+    assert.match(a.reply,/原片无声[\s\S]*示范 419/);
+  }
+});

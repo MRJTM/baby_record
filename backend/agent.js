@@ -405,7 +405,9 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
     const guide=await tools.call('search_book');
     if (guide) return guide;
   }
-  if (!imageId && !picture.test(text)) {
+  // A course title can itself contain “照片”. Explicit playback is not a search of family photos.
+  const courseTitle=/^(?:请|帮我|我想)?(?:播放|打开|看一下|想看).*?(?:《.+》|趴趴系列)/.test(text.trim());
+  if (!imageId && (!picture.test(text) || courseTitle)) {
     const lesson=await coach({...context,tools});
     if (lesson) return lesson;
     const overviewAnswer=await overview(tools,text,clock);

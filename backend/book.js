@@ -59,7 +59,7 @@ function rank(g,q) {
 export async function bookAnswer({baby,thread,text,clock,book,lessons}) {
   if (!book) return;
   const q=text.normalize('NFKC').replace(/\s/g,'');
-  if (avoid.test(q)) return;
+  if (avoid.test(q) || /第\d{1,3}课|课程目录|课程列表|视频列表|课表/.test(q)) return;
   const history=(baby.turns||[]).filter(t=>t.threadId===thread);
   const last=history.at(-1)?.reply||'';
   const previous=last.startsWith(bookPrefix);
@@ -160,12 +160,12 @@ export async function bookAnswer({baby,thread,text,clock,book,lessons}) {
     if (g.figure_id) parts.push('书中插图 '+g.figure_id+' · '+g.activity);
     parts.push('> 据'+source+'第'+g.page_no+'页整理');
     const clip=(g.lesson_nos||[]).map(id=>clips.find(r=>r.lesson_no===id && !used.has(id) &&
-      Number.isInteger(r.guide?.at) && r.guide.at>=0 && hasAge(r,page?g.min_month:age) && r.cues?.length))
+      !r.guide?.reference && Number.isInteger(r.guide?.at) && r.guide.at>=0 && hasAge(r,page?g.min_month:age) && r.cues?.length))
       .find(Boolean);
     if (clip) {
       used.add(clip.lesson_no);
       attached=true;
-      parts.push('**配套示范**　'+clip.guide.observe,'示范 '+clip.lesson_no+' · '+fmt(clip.guide.at)+' · '+clip.title);
+      parts.push('**配套示范**　'+clip.guide.observe+(clip.guide.silent?'原片无声，请看字幕。':''),'示范 '+clip.lesson_no+' · '+fmt(clip.guide.at)+' · '+clip.title);
     }
   }
   if (!attached && (media || replay)) parts.push('这项活动暂时没有核对过的配套视频。');

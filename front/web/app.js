@@ -600,12 +600,12 @@ function inlineReply(text, depth = 0) {
 }
 
 function lessonButton(line) {
-  const match=/^示范 (\d{3}) · (\d\d:\d\d) · (.{1,60})$/.exec(line);
+  const match=/^(?:示范|原课) (\d{3}) · (\d\d:\d\d) · (.{1,60})$/.exec(line);
   if (!match) return '';
   const [,id,time,title]=match;
   return `<div class="lesson">
     <button class="lesson-open" data-lesson="${id}" aria-expanded="false">
-      <span aria-hidden="true"><i>▶</i></span><b>${escapeHtml(title)}</b><small>从 ${time} 看示范</small>
+      <span aria-hidden="true"><i>▶</i></span><b>${escapeHtml(title)}</b><small>${line.startsWith('原课 ')?'家长查阅 · '+time:'从 '+time+' 看示范'}</small>
     </button>
     <div class="lesson-media" aria-live="polite"></div>
   </div>`;
@@ -646,7 +646,7 @@ async function toggleLesson(button) {
     return;
   }
   button.disabled=true;
-  box.textContent='正在加载示范…';
+  box.textContent='正在加载视频…';
   try {
     const data=await lessonMedia(button);
     if (!button.isConnected) return;
@@ -655,7 +655,7 @@ async function toggleLesson(button) {
     video.controls=true;
     video.playsInline=true;
     video.preload='metadata';
-    video.setAttribute('aria-label',button.querySelector('b').textContent+'示范');
+    video.setAttribute('aria-label',button.querySelector('b').textContent+'视频');
     video.onplay=()=>pauseLessons(video);
     video.onerror=()=>{
       if (!video.isConnected) return;
@@ -768,6 +768,18 @@ function formatReply(content) {
       const title=escapeHtml(care[2]);
       blocks.push('<figure class="book-art"><button data-figure="care-'+care[1]+'" data-title="'+title+'" aria-label="查看'+title+'配图" aria-expanded="false">正在加载配图…</button><figcaption>'+title+' · 小红书经验配图</figcaption></figure>');
       i++;
+      continue;
+    }
+    if (content.startsWith('亲子时光 · 4～6 月龄课程目录') && line.startsWith('分类 ')) {
+      const entries=[];
+      i++;
+      while (i<lines.length) {
+        const entry=/^课程 ([1-9]|[1-8]\d|90) · (查阅|互动) · (.{1,60})$/.exec(lines[i].trim());
+        if (!entry) break;
+        entries.push('<button type="button" data-course="'+entry[1]+'"><span>'+entry[1].padStart(2,'0')+'</span>'+escapeHtml(entry[3])+'<small>'+entry[2]+' ›</small></button>');
+        i++;
+      }
+      blocks.push('<details class="course-list"><summary>'+escapeHtml(line.slice(3))+' · '+entries.length+' 节</summary>'+entries.join('')+'</details>');
       continue;
     }
     const clip = /^(亲子时光|成长手册) · /.test(content) && lessonButton(line);
@@ -1440,6 +1452,13 @@ function bindEvents() {
     if (figure) {
       if (!figure.querySelector('img')) showBookFigure(figure);
       else figure.setAttribute('aria-expanded',String(figure.getAttribute('aria-expanded')!=='true'));
+      return;
+    }
+    const course = event.target.closest('[data-course]');
+    if (course) {
+      if (state.sending) return;
+      if ($('#chat-input').value.trim()) return toast('请先处理当前输入的内容');
+      sendMessage('播放4～6月第'+course.dataset.course+'课');
       return;
     }
     const lesson = event.target.closest('[data-lesson]');

@@ -38,7 +38,20 @@ const avoid=/第一次|哪天|哪一天|什么时候会的|什么时候学会|�
 const excluded=/气球|硬币|瓶盖|举高高|挂球|棉球|蹦蹦|食物|传声筒|摇啊摇|丝巾|布条|冷热|按摩|推推|背部承重|小棍|踢水|摇摆|抓握小棍|伸展操|蹬腿/;
 export const fmt=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
 const answer=reply=>({engine:'lessons',reply:lessonPrefix+reply});
-function refs(reply) {return Array.from(reply.matchAll(/示范 (\d{3}) · /g),m=>m[1]);}
+// Reference videos may be opened by name or number, never selected as activities.
+function directory(rows) {
+  const groups=new Map();
+  for (const row of rows) {
+    const id=Number(row.lesson_no)-400;
+    if (id<1 || id>90 || !row.guide) continue;
+    if (!groups.has(row.skill)) groups.set(row.skill,[]);
+    groups.get(row.skill).push('课程 '+id+' · '+(row.guide.reference?'查阅':'互动')+' · '+row.title);
+  }
+  if (!groups.size) return answer('暂时没有可用的 4～6 月龄课程。');
+  return answer(['4～6 月龄课程目录','点课名查看玩法和视频，也可以说“播放 4～6 月第 6 课”。标为「查阅」的原片只供家长了解，请看对应的替代玩法。',
+    ...Array.from(groups,([skill,items])=>'分类 '+skill+'\n'+items.join('\n'))].join('\n\n'));
+}
+function refs(reply) {return Array.from(reply.matchAll(/(?:示范|原课) (\d{3}) · /g),m=>m[1]);}
 // Use only references actually returned by this tool, within this baby's
 // current thread. Plain conversation and user-provided IDs are not recommendations.
 const more=/还有|换换|再多|有没有新|还可以玩|还可以怎么|还能够|再(?:来|给|换|推荐|找|教|介绍|分享|选|看看别)|换(?:一|个|些|两|几|种|别|其他|批|组|下|点)|别的|其他|其它|不一样|不同的|不要重复|别重复|继续|另外|看过了|玩过了/;
@@ -87,7 +100,9 @@ export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=f
   if (!load) return;
   const q=text.normalize('NFKC').replace(/\s/g,'');
   const intent=mixed ? q.replace(/(?:睡了|喂了|喝了)?(?:几次|多久|多少|几顿)/g,'') : q;
-  if (avoid.test(intent) || /\d+(毫升|ml|克|公斤)|喝了|喂了|睡了|打了|换了|今天第一次|学会了|已经会|刚才.{0,8}(做了|玩了|练了)/i.test(intent)) return;
+  const catalogue=/^(?:请|我想|帮我|给我|看一下|看看|打开|查看|显示|列出|找一下|一下|的|全部|所有|早教|视频|亲子|课程|[4-6四五六](?:[~～至到-][6六])?个?月龄?)*(?:课表|目录|课程列表|视频列表)[吧吗呢?。!]*$/.test(q);
+  const namedBalloon=/^(?:请|帮我|我想|看|播放|打开|查看|视频|课程|[4-6四五六](?:[~～至到-][6六])?个?月龄?)*《?漂浮的气球》?(?:视频|原课|课程)?[。!]*$/.test(q);
+  if ((!namedBalloon && avoid.test(intent)) || /\d+(毫升|ml|克|公斤)|喝了|喂了|睡了|打了|换了|今天第一次|学会了|已经会|刚才.{0,8}(做了|玩了|练了)/i.test(intent)) return;
   const turns=baby.turns?.filter(t=>t.threadId===thread) ?? [];
   const history=turns.filter(t=>t.reply?.startsWith(lessonPrefix) || (t.reply?.startsWith('成长手册 · ') && refs(t.reply).length));
   const prev=history.at(-1);
@@ -97,32 +112,41 @@ export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=f
     !/喂养|奶|尿|睡|便|身高|体重|记录|病|体温|发育|哪天|吃饭|饮食|营养|辅食|过敏|用药|补剂|维生素|洗澡/.test(q) &&
     (standaloneMore || replay.test(q) || noProps.test(q) ||
       /^(那.{0,8}(个月|追视|听觉|视觉|语言|社交|认知|抓握|动作|抬头|趴|玩)|这个|第二个|第一个|具体|视频|能看|看一下|怎么做|可以不用)/.test(q));
-  const lookup=/^(?:帮我)?(?:搜一下|查一下|打开|播放|找一下|看一下|我想看|想看)/.test(q);
+  const lookup=catalogue || namedBalloon || /第\d{1,3}课|《.+》/.test(q) || /^(?:帮我)?(?:搜一下|查一下|打开|播放|找一下|看一下|我想看|想看)/.test(q);
   const relevant=(/视频|教程/.test(q)&&/翻身|镜子|积木|换手|趴玩|发音|互动|[0-6]个?月/.test(q)) || topic.test(q) || /(?:爱看|爱笑|咿呀|咿咿|看着我|逗笑|对着我).*(?:回应|怎么陪|怎么逗)/.test(q) || /(?:想|练|玩|教|提升|培养|视频|促进|锻炼|怎么|如何).{0,14}(?:趴趴|视觉|抬头|专注力|语言|发声|精细|手眼|触觉|沟通|眼神|听力|社交|音乐|表情|认知)|(?:听力|语言|精细|抬头|大动作|视觉|认知|注意力|趴趴|手眼).{0,9}(?:怎么|如何|视频|推荐|游戏)/.test(q) || /怎么.{0,6}玩|怎么.{0,5}练|如何.{0,6}练|怎么.{0,6}教/.test(q);
   if (!follow && !lookup && (!relevant || (!asking.test(q) && !/视频|教程/.test(q) && !repeat && q.length>9))) return;
   if (!relevant && !follow && /记录|吃奶|奶量|睡眠|身高|体重|大便/.test(q)) return;
   if (!follow && /玩了|做了|练了|看了|今天会|完成了/.test(q) && !asking.test(q)) return;
   const age=ageOn(baby.profile.birthDate,today);
-  const explicit=/[0零][~～至到-][3三]个?月/.test(q) ? (age?.months<=3 ? undefined : 0) : requestedAge(q);
+  const range=/[4四][~～至到-][6六]个?月/.test(q);
+  const explicit=range ? (age?.months>=4 && age.months<=6 ? age.months : 4) : /[0零][~～至到-][3三]个?月/.test(q) ? (age?.months<=3 ? undefined : 0) : requestedAge(q);
   const seen=new Set(history.flatMap(t=>refs(t.reply)));
   const previous=follow ? refs(prev.reply) : [];
   const priorLabel=prev?.reply.split(' · ')[1] || '';
-  const months=explicit ?? (follow && (priorLabel.startsWith('按你问的') || prev.reply.startsWith('成长手册 · ')) ? requestedAge(priorLabel) : undefined) ?? age?.months;
+  const fromDirectory=explicit===undefined && prev===turns.at(-1) && priorLabel.startsWith('4～6 月龄课程目录') && /第\d{1,3}课/.test(q);
+  const months=explicit ?? (fromDirectory ? 4 : undefined) ?? (follow && (priorLabel.startsWith('按你问的') || prev.reply.startsWith('成长手册 · ')) ? requestedAge(priorLabel) : undefined) ?? age?.months;
   if (months==null || months<0) return answer('请先核对宝宝的出生日期，或告诉我想看几个月的互动游戏。');
   const label=explicit===undefined && months===age?.months ?
     '宝宝现在'+(months?months+'个月'+(age.days?age.days+'天':''):'出生'+age.days+'天') :
     '按你问的'+months+'个月';
   const older=months>=4 && months<=6;
-  const intro=label+(older?' · 4～6 月龄':' · 0～3 月龄');
+  const intro=range || fromDirectory ? '按你问的4～6个月' : label+(older?' · 4～6 月龄':' · 0～3 月龄');
   const all=await load();
-  if (!relevant && !follow && !all.some(r=>q.includes(r.title))) return;
+  if (catalogue && months>=4 && months<=6) return directory(all.filter(r=>r.min_month===4 && r.max_month===6));
+  const normalize=s=>s.normalize('NFKC').replace(/[\s，,！!?？：:–—-]/g,'');
+  const needle=normalize(q);
+  const named=r=>r.title && needle.includes(normalize(r.title));
   const rows=all.filter(r=>r.min_month<=months && months<=r.max_month);
+  if (!relevant && !follow && !rows.some(named)) return;
   if (!rows.length) return answer(label+'。目前没有匹配这个月龄的视频。');
   const id=q.match(/第?(\d{1,3})(?:课|号视频)/)?.[1].padStart(3,'0');
-  const direct=rows.find(r=>id ? (older && Number(id)<=90?String(400+Number(id)):id)===r.lesson_no : !repeat && q.includes(r.title) &&
-    (r.title!=='宝宝做什么' || lookup || q.includes('《')));
+  const direct=rows.filter(r=>id ? (older && Number(id)<=90?String(400+Number(id)):id)===r.lesson_no : (!repeat || lookup) && named(r) &&
+    (r.title!=='宝宝做什么' || lookup || q.includes('《'))).sort((a,b)=>b.title.length-a.title.length)[0];
   if (id && !direct) return answer('没有找到这一课。可以说说想和宝宝玩什么，我再按能力查找。');
-  if (direct && (excluded.test(direct.title) || ['007','018','022','023','029','036','041','044','063','084','091','097','117'].includes(direct.lesson_no))) {
+  if (direct?.guide?.reference && !id && !lookup && !/原课|这节课|视频|课程/.test(q)) {
+    return answer(intro+'\n\n'+direct.guide.reference+'\n\n**替代玩法**　'+direct.guide.action+'\n\n'+direct.guide.observe);
+  }
+  if (direct && !older && (excluded.test(direct.title) || ['007','018','022','023','029','036','041','044','063','084','091','097','117'].includes(direct.lesson_no))) {
     return answer('《'+direct.title+'》涉及'+(direct.cues[0].topic || '身体动作或道具')+'。这节课的做法需要进一步核对安全性，先不推荐模仿。可以问我“有什么不用道具的亲子游戏？”');
   }
   const byId=n=>rows.find(r=>r.lesson_no===n);
@@ -137,7 +161,7 @@ export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=f
   }
   const prior=follow && repeat ? priorPreferences(history) : {};
   const free=noProps.test(q) || (prior.free && !withProps.test(q));
-  const choices=rows.filter(r=>r.guide && !seen.has(r.lesson_no) &&
+  const choices=rows.filter(r=>r.guide && !r.guide.reference && !seen.has(r.lesson_no) &&
     (!free || r.guide.free || ['001','002','006','009','012','017','020','025','026','030','031','032','045','046','050','060','070','071','075','076','080','083','085','094','096','100','101','105','107','120'].includes(r.lesson_no)));
   const inheritGoal=prior.goal && !focus.test(q) && !resetGoal.test(q);
   const query=((inheritGoal ? prior.goal : '')+q)
@@ -150,7 +174,7 @@ export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=f
     [/听觉|听力/,'006'],[/精细运动|小手|手部/,'002'],[/握|抓东西/,'077'],[/抬头/,'083'],[/趴|大运动/,'043'],
     [/社交|对视/,'030'],[/语言|沟通|发声|说话/,'105']
   ]).find(([pattern])=>pattern.test(query))?.[1];
-  const single=/(换|再来|再给我|再推荐|就要|推荐|给我)(?:一|1)?(?:个|种|节|条)(?!月)/.test(q);
+  const single=/(换|再来|再给我?|再推荐|就要|推荐|给我)(?:一|1)?(?:个|种|节|条)(?!月)/.test(q);
   const count=!single && (repeat || /几种|两个(?!月)|哪些|几个(?!月)|两种|两条|两节|一批|一组/.test(q)) ? 2 : 1;
   const ranked=choices.map(r=>[r,rank(r,query)+(r.lesson_no===primary?5:0)]).filter(([,s])=>s>0).sort((a,b)=>b[1]-a[1]);
   if (!picked.length && ranked.length) picked=ranked.slice(0,count).map(([r])=>r);
@@ -182,11 +206,16 @@ export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=f
     }
   }
   if (!picked.length) return answer('暂时没有匹配的玩法。');
+  if (picked.length===1 && picked[0].guide?.reference) {
+    const {title,lesson_no,guide:g}=picked[0];
+    return answer([intro,'**家长查阅 · 请勿跟做**　'+g.reference,'**替代玩法**　'+g.action,g.observe,
+      ...(g.silent?['原片无声，请看画面字幕。']:[]),'原课 '+lesson_no+' · '+fmt(g.at)+' · '+title].join('\n\n'));
+  }
   const blocks=picked.map(r=>{
     const g=r.guide, at=g?.at ?? r.cues[0].at;
     const note=g ? '**'+g.focus+'**\n\n'+g.action+'\n\n'+g.observe :
       '**'+r.title+'**\n\n这节课归在“'+r.skill+'”。可以留意'+(r.cues[0].topic || '宝宝对家长的回应')+'。具体动作暂未核对，供大人了解课程内容，请勿直接照做。';
-    return note+'\n\n示范 '+r.lesson_no+' · '+fmt(at)+' · '+r.title;
+    return note+(g?.silent?'\n\n原片无声，请看画面字幕。':'')+'\n\n示范 '+r.lesson_no+' · '+fmt(at)+' · '+r.title;
   });
   const why=/几月份|分阶段|不同月龄|每个月|几个月到|各月龄|月龄段|0[~～至到-]3/.test(q) && !direct ?
     older?'这组示范面向 4～6 个月。根据宝宝现在感兴趣的动作选一个就好。\n\n':
