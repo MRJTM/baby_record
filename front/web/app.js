@@ -733,6 +733,8 @@ const bookObserver=typeof IntersectionObserver!=='undefined' && new Intersection
 function formatReply(content) {
   const lines = content.replace(/\r\n?/g,'\n').split('\n');
   const blocks = [];
+  const guide=/^(?:成长手册|亲子时光) · [^\n]+ · 早教指南$/.test(lines[0]);
+  const sections=guide?lines.filter(l=>l.startsWith('### ')).map(l=>l.slice(4).split(' · ')[0]):[];
   const cells = line => line.trim().replace(/^\||\|$/g,'').split('|').map(s => s.trim());
   const listItem = /^(\s*)([-*+•]|\d{1,3}[.、)])\s+(.+)$/;
   let i = 0;
@@ -756,6 +758,10 @@ function formatReply(content) {
   }
   while (i < lines.length) {
     const line = lines[i].trim();
+    if (i===1 && sections.length>1) {
+      blocks.push('<nav class="guide-jumps" aria-label="查看早教方向">'+sections.map((name,index)=>
+        '<button type="button" data-section="'+index+'">'+escapeHtml(name)+'</button>').join('')+'</nav>');
+    }
     const figure=content.startsWith('成长手册 · ') && line.match(/^书中插图 ([1-9]\d{0,2})-([1-9]) · (.{1,50})$/);
     if (figure) {
       const [,page,num,title]=figure;
@@ -1448,6 +1454,17 @@ function bindEvents() {
   });
   $('#new-chat').onclick = () => selectThread();
   $('#messages').addEventListener('click', event => {
+    const jump = event.target.closest('[data-section]');
+    if (jump) {
+      const area=jump.closest('.message-content').querySelectorAll('h3')[Number(jump.dataset.section)];
+      if (area) {
+        const panel=$('#messages');
+        panel.scrollTop+=area.getBoundingClientRect().top-panel.getBoundingClientRect().top-12;
+        area.tabIndex=-1;
+        area.focus({preventScroll:true});
+      }
+      return;
+    }
     const figure = event.target.closest('[data-figure]');
     if (figure) {
       if (!figure.querySelector('img')) showBookFigure(figure);

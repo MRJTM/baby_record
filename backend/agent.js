@@ -358,13 +358,13 @@ async function libraryAnswer({baby,thread,text,clock,library,imageId,complete}) 
 export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby.records,library=async()=>[],lessons,book,tips,imageId}={}) {
   const clock = calendar(now);
   const deadline = Date.now()+39000;
-  async function toolCompletion(messages,tools,json=false) {
+  async function toolCompletion(messages,tools,json=false,{longAnswer=false}={}) {
     const remaining=deadline-Date.now();
     if (!DEEPSEEK_API_KEY || remaining<500) throw new Error('Tool unavailable');
     const response=await fetch('https://api.deepseek.com/chat/completions',{
       method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+DEEPSEEK_API_KEY},
-      body:JSON.stringify({model:DEEPSEEK_MODEL,thinking:{type:'disabled'},temperature:0.1,max_tokens:1200,
-        messages,...(tools.length?{tools}:{}),...(json?{response_format:{type:'json_object'}}:{})}),signal:AbortSignal.timeout(Math.min(24000,remaining)),
+      body:JSON.stringify({model:DEEPSEEK_MODEL,thinking:{type:'disabled'},temperature:longAnswer?0.45:0.1,max_tokens:longAnswer?6000:1200,
+        messages,...(tools.length?{tools}:{}),...(json?{response_format:{type:'json_object'}}:{})}),signal:AbortSignal.timeout(Math.min(longAnswer?35000:24000,remaining)),
     });
     if (!response.ok) throw new Error('Tool HTTP '+response.status);
     const choice=(await response.json()).choices?.[0];

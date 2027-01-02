@@ -777,3 +777,10 @@ button:disabled { opacity:.55; cursor:wait; }
 .course-list summary { cursor:pointer; color:#9d3856; padding:12px 0; font-weight:600; }
 .course-list button { display:grid; width:100%; gap:8px; grid-template-columns:auto minmax(0,1fr) auto; text-align:left; padding:11px 0; line-height:1.45; color:#49323a; }
 .course-list button span, .course-list button small { color:#925065; font-size:13px; align-self:center; }
+
+.guide-jumps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.guide-jumps button { padding:9px 0; min-height:40px; border-radius:10px; border:1px solid #f3d8df; color:#a73454; background:#fff; font-size:14px; font-weight:600; }
+.guide-jumps button:active { background:#fce5ed; }
+.assistant .message-content:has(.guide-jumps) h3 { margin-top:1.05em; padding-top:.8em; border-top:1px solid #ecdde0; }
+.assistant .message-content:has(.guide-jumps) blockquote { background:transparent; border:0; padding:0; color:#816873; font-size:12px; }
+@media(max-width:360px) { .guide-jumps { grid-template-columns:repeat(2,minmax(0,1fr)); } }

@@ -277,7 +277,7 @@ export async function chat(session, babyId, body) {
   };
   // Do not hold an open database transaction while waiting for the model.
   if (body.imageId && !baby.images.some(i=>i.id===body.imageId && i.enabled)) fail(404,'资料不可用，请重新选择');
-  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,tips:()=>session(readTips),book:()=>session(readGuides),lessons:()=>session(readLessons),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
+  const result = await ask(baby,threadId,text,{now,imageId:body.imageId,tips:()=>session(readTips),book:month=>session(db=>readGuides(db,month)),lessons:month=>session(db=>readLessons(db,month)),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
     const {rows} = await db.query(`select data from baby_record.records
       where baby_id=$1 and account_id=baby_record.owner_id()
       and data->>'startAt' >= $2 and data->>'startAt' < $3

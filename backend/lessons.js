@@ -3,9 +3,11 @@
 export const collection = 'youzao-0-3m-v1';
 export const olderCollection='youzao-4-6m-v1';
 export const lessonPrefix = '亲子时光 · ';
-export async function readLessons(db) {
+export async function readLessons(db,month) {
   return (await db.query(`select lesson_no,title,skill,guide,cues,min_month,max_month
-    from baby_record.lesson_index where collection in ($1,$2) and ready order by lesson_no`,[collection,olderCollection])).rows;
+    from baby_record.lesson_index where collection in ($1,$2) and ready
+      and ($3::integer is null or ($3 between min_month and max_month and guide is not null and not (guide ? 'reference')))
+    order by lesson_no`,[collection,olderCollection,month??null])).rows;
 }
 
 export function ageOn(birth,today) {

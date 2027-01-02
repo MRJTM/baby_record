@@ -16,7 +16,8 @@ function family() { return {profile:{birthDate:'2026-10-22'},turns:[],records:[]
 function query(text,baby=family(),book=async()=>rows) {
   return bookAnswer({text,baby,thread:'a',clock:{today:'2027-01-01'},book});
 }
-test('book tool uses calendar age, cites only associated pages, never drafts a record', async()=>{
+test('book tool uses calendar age, cites only associated pages, never drafts a record', async t=>{
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('offline')});
   const baby=family();
   const answer=await ask(baby,'a','现在如何和宝宝互动、做早教？',{book:async()=>rows,now});
   assert.equal(answer.engine,'book');
