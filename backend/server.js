@@ -283,7 +283,8 @@ export async function chat(session, babyId, body) {
   const result = await ask(baby,threadId,text,{now,imageId:body.imageId,tips:()=>session(readTips),book:month=>session(db=>readGuides(db,month)),lessons:month=>session(db=>readLessons(db,month)),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
     const {rows} = await db.query(`select data from baby_record.records
       where baby_id=$1 and account_id=baby_record.owner_id()
-      and data->>'startAt' >= $2 and data->>'startAt' < $3
+      and data->>'startAt' < $3 and (data->>'startAt' >= $2
+        or (data->>'type'='sleep' and (data->>'endAt' is null or data->>'endAt'>$2)))
       order by data->>'startAt',id`,[babyId,start+'T00:00',end+'T24:00']);
     return rows.map(row=>row.data);
   })});
@@ -406,6 +407,10 @@ async function api(req,res,url) {
   const [,baby,resource,id] = match;
   if (resource === 'agent' && method === 'POST' && !id) return send(res,200,await chat(session,baby,body));
   const result = await session(async db => {
+    if (!resource && method==='GET' && url.searchParams.get('view')==='daily') {
+      const {id,records,morning}=await babyData(db,baby,false);
+      return {id,records,morning};
+    }
     if (!resource && method === 'GET') return readBaby(db,baby);
     const found = await db.query('select id from baby_record.babies where id=$1',[baby]);
     if (!found.rowCount) fail(404,'没有找到这个宝宝');

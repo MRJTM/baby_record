@@ -85,14 +85,17 @@ export async function claimImport(db) {
   return { id: baby.id, count: archive.records.length };
 }
 
-export async function babyData(db, id) {
+export async function babyData(db, id,includeTurns=true) {
   const { rows: [baby] } = await db.query(`select b.id, b.profile,
+    (select jsonb_build_object('date',d.report_day,'at',d.published_at,'metrics',d.metrics)
+     from baby_record.daily_reports d where d.account_id=b.account_id and d.baby_id=b.id
+     order by d.report_day desc limit 1) as morning,
     coalesce((select jsonb_agg(r.data order by r.data->>'startAt',r.data->>'createdAt',r.id) from baby_record.records r
       where r.account_id=b.account_id and r.baby_id=b.id),'[]') records,
-    coalesce((select jsonb_agg(jsonb_build_object('id',t.id,'threadId',t.thread_id,'question',t.question,
+    case when $2::boolean then coalesce((select jsonb_agg(jsonb_build_object('id',t.id,'threadId',t.thread_id,'question',t.question,
       'reply',t.answer,'recordId',t.record_id,'time',t.created_at) order by t.created_at)
-      from baby_record.chat_turns t where t.account_id=b.account_id and t.baby_id=b.id),'[]') turns
-    from baby_record.babies b where b.id=$1`, [id]);
+      from baby_record.chat_turns t where t.account_id=b.account_id and t.baby_id=b.id),'[]') end turns
+    from baby_record.babies b where b.id=$1`, [id,includeTurns]);
   if (!baby) fail(404, '没有找到这个宝宝');
   return baby;
 }

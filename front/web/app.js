@@ -68,19 +68,7 @@ function todayRecords() {
 }
 
 function summaryFor(date) {
-  const records = recordsOn(date);
-  const feeds = records.filter((record) => record.type === 'feeding');
-  const sleeps = records.filter((record) => record.type === 'sleep');
-  return {
-    feedCount: feeds.length,
-    breastCount: feeds.filter((record) => record.feedingMethod === 'breast').length,
-    bottleCount: feeds.filter((record) => record.feedingMethod === 'bottle').length,
-    milk: feeds.reduce((sum, record) => sum + (Number(record.amountMl) || 0), 0),
-    sleepMinutes: sleeps.reduce((sum, record) => sum + minutesOf(record), 0),
-    diaperCount: records.filter((record) => record.type === 'diaper').length,
-    ongoing: records.find((record) => !record.endAt) || null,
-    lastFeed: [...feeds].sort((a, b) => b.startAt.localeCompare(a.startAt))[0] || null,
-  };
+  return daily.summarize(state.records,date);
 }
 
 const journalFields = {
@@ -378,7 +366,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
 }
 function activateBaby(baby) {
   library.reset(baby.images || []);
-  Object.assign(state,{ babyId:baby.id, profile:baby.profile, turns:baby.turns, records:baby.records,
+  Object.assign(state,{ babyId:baby.id, profile:baby.profile, morning:baby.morning, analysisDay:null, seenReport:null, reportClock:daily.beijing(), refreshDaily:false, turns:baby.turns, records:baby.records,
     selectedDate:dayKey(), followToday:true, filter:'all', recordHistory:false, revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
   localStorage.setItem('baby_record_selected', baby.id);
   localStorage.setItem('baby_record_selected_'+state.user.id, baby.id);
@@ -564,7 +552,14 @@ function switchView(view) {
   $('#view-title').textContent = VIEW_COPY[view][0];
   $('#view-subtitle').textContent = VIEW_COPY[view][1];
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
-  if (view === 'analytics') renderAnalytics();
+  if (view === 'analytics') {
+    if (state.seenReport!==daily.beijing().released) {
+      state.analysisDay=null;
+      $('#view-analytics').scrollTop=0;
+    }
+    renderAnalytics();
+    if (state.refreshDaily) checkMorning(true);
+  }
   if (view === 'records') renderRecords();
 }
 
@@ -1086,7 +1081,7 @@ function renderRecordSummary() {
   const summary = summaryFor(state.selectedDate);
   $('#record-summary-strip').innerHTML = `
     <div class="strip-item"><span>喂养</span><strong>${summary.feedCount}<small>次</small></strong></div>
-    <div class="strip-item"><span>瓶喂奶量</span><strong>${summary.milk}<small>ml</small></strong></div>
+    <div class="strip-item"><span>瓶喂奶量</span><strong>${summary.measured?summary.milk:'—'}<small>ml</small></strong></div>
     <div class="strip-item"><span>睡眠</span><strong>${durationText(summary.sleepMinutes,true)}</strong></div>
     <div class="strip-item"><span>尿布</span><strong>${summary.diaperCount}<small>次</small></strong></div>`;
 }
@@ -1322,36 +1317,29 @@ async function submitRecord(event) {
 }
 
 /* ================= 数据分析 ================= */
-function analyticsDays() {
-  const today = new Date();
-  return Array.from({ length: state.range }, (_, index) => addDays(today, index - state.range + 1));
-}
-
-function aggregateFor(date) {
-  const key = dayKey(date);
-  const summary = summaryFor(key);
-  const sleeps = recordsOn(key).filter((record) => record.type === 'sleep');
-  const nightMinutes = sleeps.filter((record) => {
-    const hour = parseDate(record.startAt).getHours();
-    return hour >= 19 || hour < 6;
-  }).reduce((sum, record) => sum + minutesOf(record), 0);
-  return { date, key, ...summary, nightMinutes, napMinutes: Math.max(0, summary.sleepMinutes - nightMinutes) };
-}
-
 function renderAnalytics() {
   renderGrowth();
-  const days = analyticsDays();
-  const data = days.map(aggregateFor);
-  const totalMilk = data.reduce((sum, day) => sum + day.milk, 0);
-  const totalFeeds = data.reduce((sum, day) => sum + day.feedCount, 0);
-  const totalSleep = data.reduce((sum, day) => sum + day.sleepMinutes, 0);
-  const allSleeps = state.records.filter((record) => record.type === 'sleep' && days.some((day) => dayKey(day) === record.startAt.slice(0, 10)));
-  const longest = allSleeps.length ? Math.max(...allSleeps.map((record) => minutesOf(record))) : 0;
-  $('#metrics-grid').innerHTML = `
-    <div class="metric-card"><div class="metric-label"><span>日均瓶喂奶量</span><span>🍼</span></div><strong>${Math.round(totalMilk / state.range)}<small>ml / 天</small></strong><p>${state.range} 天共记录 ${totalMilk} ml</p></div>
-    <div class="metric-card amber"><div class="metric-label"><span>日均喂养次数</span><span>🥄</span></div><strong>${(totalFeeds / state.range).toFixed(1)}<small>次 / 天</small></strong><p>亲喂与瓶喂都计入</p></div>
-    <div class="metric-card sleep"><div class="metric-label"><span>日均睡眠</span><span>🌙</span></div><strong>${(totalSleep / state.range / 60).toFixed(1)}<small>小时 / 天</small></strong><p>包含夜间长睡和白天小睡</p></div>
-    <div class="metric-card green"><div class="metric-label"><span>最长一次睡眠</span><span>✨</span></div><strong>${(longest / 60).toFixed(1)}<small>小时</small></strong><p>当前统计范围内的单次记录</p></div>`;
+  const clock=daily.beijing(),cache=new Map();
+  function getDay(date) {
+    if (!cache.has(date)) cache.set(date,daily.summarize(state.records,date,clock));
+    return cache.get(date);
+  }
+  diary.render(clock,getDay);
+  const data=Array.from({length:state.range},(_,i)=>{
+    const key=daily.offsetDay(clock.today,i-state.range+1);
+    return {...getDay(key),date:new Date(key+'T12:00:00')};
+  });
+  const totalFeeds=data.reduce((sum,day)=>sum+day.feedCount,0);
+  const average=(metric,days,digits=0,scale=1)=>days.length?
+    (days.reduce((n,d)=>n+d[metric],0)/days.length/scale).toFixed(digits):'—';
+  const bottles=data.filter(d=>d.measured),sleep=data.filter(d=>d.segments),feeds=data.filter(d=>d.feedCount);
+  const longest=Math.max(0,...data.map(d=>d.longest));
+  const card=(label,color,value,unit,note)=>'<div class="metric-card '+color+'"><div class="metric-label">'+label+'</div><strong>'+value+'<small>'+unit+'</small></strong><p>'+note+'</p></div>';
+  $('#metrics-grid').innerHTML =
+    card('日均已知瓶喂','',average('milk',bottles),'ml',bottles.length+' 天有奶量')+
+    card('日均喂养','amber',average('feedCount',feeds,1),'次',feeds.length+' 天有喂养')+
+    card('日均睡眠','sleep',average('sleepMinutes',sleep,1,60),'小时',sleep.length+' 天有时长')+
+    card('日内最长睡眠','green',longest?durationText(longest,true):'—','','跨午夜按天分开');
   renderTrend(data);
   renderComposition(data, totalFeeds);
   renderSleepDistribution(data.slice(-7));
@@ -1365,38 +1353,41 @@ function niceMax(value) {
 
 function renderTrend(data) {
   const config = {
-    milk: { caption: '瓶喂奶量，不含无法量化的母乳亲喂', unit: 'ml', color: '#F2557C', value: (day) => day.milk },
-    feeds: { caption: '母乳亲喂与瓶喂的每日总次数', unit: '次', color: '#E89A55', value: (day) => day.feedCount },
-    sleep: { caption: '夜间长睡与白天小睡的每日总时长', unit: '小时', color: '#7569D8', value: (day) => Number((day.sleepMinutes / 60).toFixed(1)) },
+    milk: { caption: '瓶喂奶量，不含无法量化的母乳亲喂', unit: 'ml', color: '#F2557C', value: (day) => day.measured?day.milk:null },
+    feeds: { caption: '母乳亲喂与瓶喂的每日总次数', unit: '次', color: '#E89A55', value: (day) => day.feedCount||null },
+    sleep: { caption: '每日睡眠时长，含白天小睡', unit: '小时', color: '#7569D8', value: (day) => day.segments?day.sleepMinutes/60:null },
   }[state.metric];
   $('#trend-caption').textContent = config.caption;
   $$('#metric-switch button').forEach((button) => button.classList.toggle('active', button.dataset.metric === state.metric));
   $$('#range-switch button').forEach((button) => button.classList.toggle('active', Number(button.dataset.range) === state.range));
   const values = data.map(config.value);
-  const max = niceMax(Math.max(...values));
+  const max = Math.ceil(niceMax(Math.max(...values))/4)*4;
   const chartWidth = matchMedia('(max-width: 700px)').matches ? Math.max(318,$('#trend-chart').clientWidth) : 760;
   const left = 42, right = chartWidth - 22, top = 18, bottom = 208;
   const width = right - left, height = bottom - top;
   const x = (index) => left + (data.length === 1 ? width / 2 : index * width / (data.length - 1));
   const y = (value) => top + (max - value) / max * height;
-  const points = values.map((value, index) => [x(index), y(value)]);
-  const line = points.map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`).join(' ');
-  const area = `${line} L${points.at(-1)[0]},${bottom} L${points[0][0]},${bottom} Z`;
+  const points = values.map((value, index) => value==null?null:[x(index), y(value)]);
+  const line = points.map((p,i)=>p?(points[i-1]?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1):'').join(' ');
   const grid = Array.from({ length: 5 }, (_, index) => {
     const gy = top + index * height / 4;
     const label = max - index * max / 4;
-    return `<line class="chart-grid" x1="${left}" y1="${gy}" x2="${right}" y2="${gy}"/><text class="chart-axis-label" x="${left - 9}" y="${gy + 3}" text-anchor="end">${label >= 10 ? Math.round(label) : label.toFixed(1)}</text>`;
+    return `<line class="chart-grid" x1="${left}" y1="${gy}" x2="${right}" y2="${gy}"/><text class="chart-axis-label" x="${left - 9}" y="${gy + 3}" text-anchor="end">${Number(label.toFixed(2))}</text>`;
   }).join('');
   const labelStep = data.length > 20 ? 5 : data.length > 7 ? 2 : 1;
   const xLabels = data.map((day, index) => {
     if (index !== data.length - 1 && (index % labelStep !== 0 || data.length - 1 - index < labelStep * .7)) return '';
     return `<text class="chart-axis-label" x="${x(index)}" y="235" text-anchor="middle">${day.date.getMonth() + 1}/${day.date.getDate()}</text>`;
   }).join('');
-  const circles = points.map(([px, py], index) => `<circle class="chart-point" cx="${px}" cy="${py}" r="3.5" style="stroke:${config.color}"><title>${data[index].date.getMonth() + 1}月${data[index].date.getDate()}日：${values[index]} ${config.unit}</title></circle>`).join('');
-  $('#trend-chart').innerHTML = `<svg viewBox="0 0 ${chartWidth} 250" role="img" aria-label="${config.caption}"><defs><linearGradient id="chart-gradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${config.color}" stop-opacity=".2"/><stop offset="100%" stop-color="${config.color}" stop-opacity=".01"/></linearGradient></defs>${grid}${xLabels}<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}" style="stroke:${config.color}"/>${circles}</svg>`;
-  const total = values.reduce((sum, value) => sum + value, 0);
-  const average = total / values.length;
-  $('#chart-legend').innerHTML = `<span>日均 <strong>${average.toFixed(1)} ${config.unit}</strong></span><span>最高 <strong>${Math.max(...values)} ${config.unit}</strong> · ${data[values.indexOf(Math.max(...values))].date.getMonth() + 1}月${data[values.indexOf(Math.max(...values))].date.getDate()}日</span>`;
+  const circles=points.map((p,i)=>p?'<circle class="chart-point" cx="'+p[0]+'" cy="'+p[1]+'" r="3.5" style="stroke:'+config.color+'"><title>'+data[i].key+' '+Number(values[i].toFixed(1))+' '+config.unit+'</title></circle>':'').join('');
+  const labels=data.length>7?'':points.map((p,i)=>p?'<text x="'+(p[0]+(i===0?7:0))+'" y="'+(p[1]-9)+'" fill="'+config.color+'" stroke="none" font-size="11" font-weight="600" text-anchor="middle">'+Number(values[i].toFixed(1))+'</text>':'').join('');
+  const step=width/(data.length-1);
+  const taps=data.map((d,i)=>'<rect data-trend-date="'+d.key+'" x="'+(x(i)-step/2)+'" y="0" width="'+step+'" height="250" fill="transparent" stroke="none"/>').join('');
+  $('#trend-chart').innerHTML='<svg viewBox="0 0 '+chartWidth+' 250" role="img" aria-label="'+config.caption+'">'+grid+xLabels+
+    '<path class="chart-line" d="'+line+'" style="stroke:'+config.color+'"/>'+circles+labels+taps+'</svg>';
+  const known=values.filter(v=>v!=null);
+  $('#chart-legend').innerHTML=known.length?'<span>仅统计有记录的 '+known.length+' 天，空缺不算零</span><span>点日期查看当天</span>':'所选时段没有这项数据';
+
 }
 
 function renderComposition(data, totalFeeds) {
@@ -1406,7 +1397,7 @@ function renderComposition(data, totalFeeds) {
   const breastPercent = totalFeeds ? breast / totalFeeds * 100 : 0;
   $('#feeding-composition').innerHTML = `
     <div class="composition-total"><strong>${totalFeeds}</strong><span>次喂养 · 近 ${state.range} 天</span></div>
-    <div class="composition-bar"><span class="breast" style="width:${breastPercent}%"></span><span class="bottle" style="width:${100 - breastPercent}%"></span></div>
+    <div class="composition-bar"><span class="breast" style="width:${breastPercent}%"></span><span class="bottle" style="width:${totalFeeds?100 - breastPercent:0}%"></span></div>
     <div class="composition-legend"><div class="breast"><span><i></i>母乳亲喂</span><strong>${breast} 次 · ${Math.round(breastPercent)}%</strong></div><div class="bottle"><span><i></i>瓶喂</span><strong>${bottle} 次 · ${milk} ml</strong></div></div>`;
 }
 
@@ -1416,8 +1407,8 @@ function renderSleepDistribution(data) {
   $('#sleep-distribution').innerHTML = `<div class="sleep-bars">${data.map((day) => {
     const nightHeight = day.nightMinutes / max * 100;
     const napHeight = day.napMinutes / max * 100;
-    return `<div class="sleep-bar-item"><span class="sleep-bar-value">${(day.sleepMinutes / 60).toFixed(1)}h</span><div class="sleep-bar-track" title="${day.key}：夜间 ${(day.nightMinutes / 60).toFixed(1)} 小时，白天 ${(day.napMinutes / 60).toFixed(1)} 小时"><span class="sleep-bar-night" style="height:${nightHeight}%"></span><span class="sleep-bar-nap" style="height:${napHeight}%"></span></div><small>${dayKey() === day.key ? '今天' : `周${week[day.date.getDay()]}`}</small></div>`;
-  }).join('')}</div><div class="sleep-legend"><span><i></i>夜间长睡</span><span><i></i>白天小睡</span></div>`;
+    return `<div class="sleep-bar-item"><span class="sleep-bar-value">${day.segments?(day.sleepMinutes / 60).toFixed(1)+'h':'—'}</span><div class="sleep-bar-track" title="${day.key}：夜间 ${(day.nightMinutes / 60).toFixed(1)} 小时，白天 ${(day.napMinutes / 60).toFixed(1)} 小时"><span class="sleep-bar-night" style="height:${nightHeight}%"></span><span class="sleep-bar-nap" style="height:${napHeight}%"></span></div><small>${daily.beijing().today === day.key ? '今天' : `周${week[day.date.getDay()]}`}</small></div>`;
+  }).join('')}</div><div class="sleep-legend"><span><i></i>夜间</span><span><i></i>白天</span></div>`;
 }
 
 function renderAll() {
@@ -1451,7 +1442,35 @@ function updateSendButton() {
   $('.composer-button.send').disabled = state.sending;
 }
 
+// Re-check on foreground/resume as iOS suspends timers in installed web apps.
+async function checkMorning(force=false) {
+  if (!state.babyId || document.hidden) return;
+  const clock=daily.beijing(), previous=state.reportClock;
+  state.reportClock=clock;
+  const released=previous.released!==clock.released;
+  if (previous.today!==clock.today && state.analysisDay===previous.today) state.analysisDay=clock.today;
+  if (released) state.analysisDay=null;
+  diary.badge(clock);
+  if (state.view==='analytics' && (released || previous.today!==clock.today || force ||
+    (previous.time.slice(0,5)!==clock.time.slice(0,5) && state.records.some(r=>!r.endAt)))) renderAnalytics();
+  if (!force && !released && previous.today===clock.today) return;
+  if (force && !released && state.view!=='analytics' && previous.today===clock.today) {
+    state.refreshDaily=true;
+    return;
+  }
+  state.refreshDaily=false;
+  const records=state.records,id=state.babyId,owner=state.user;
+  try {
+    const data=await request(babyPath()+'?view=daily');
+    if (state.user!==owner || state.babyId!==id || state.records!==records || data.id!==id || !Array.isArray(data.records)) return;
+    state.morning=data.morning;
+    state.records=data.records;
+    renderAll();
+  } catch { /* Existing records still support an on-device report. */ }
+}
 function bindEvents() {
+  diary.bind();
+  document.addEventListener('visibilitychange',()=>{if (!document.hidden) checkMorning(true);});
   $$('[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
   document.addEventListener('click', (event) => {
     const add = event.target.closest('[data-action="add-record"]');
@@ -1462,7 +1481,7 @@ function bindEvents() {
     if (event.target.closest('[data-growth-view]')) {
       state.growthWindow = null;
       switchView('analytics');
-      $('#view-analytics').scrollTop = 0;
+      $('#growth-panel').scrollIntoView({block:'start'});
     }
     const metric = event.target.closest('[data-growth-metric]');
     if (metric) {
@@ -1603,6 +1622,7 @@ function bindEvents() {
   window.addEventListener('hashchange', () => switchView(location.hash.slice(1) || 'agent'));
   setInterval(() => {
     if (!state.babyId) return;
+    checkMorning();
     if (state.view === 'records') {
       if (state.followToday && state.selectedDate!==dayKey()) renderRecords();
       else renderRecordSummary();
@@ -1675,4 +1695,9 @@ function init() {
   loadData();
 }
 
-init();
+let daily;
+import('./daily.js').then(module=>{ daily=module; init(); }).catch(()=>{
+  $('#loading-info').textContent='页面加载失败，请刷新后重试';
+  $('#retry').classList.remove('hidden');
+  $('#retry').onclick=()=>location.reload();
+});

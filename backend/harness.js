@@ -1,3 +1,4 @@
+import {summarize} from '../front/web/daily.js';
 import { createRuntime } from './runtime.js';
 import { latestGrowth } from './growth.js';
 import { ageOn } from './lessons.js';
@@ -47,31 +48,20 @@ export function ranges(text,clock) {
 }
 
 export function stats(records, start, end, clock) {
-  const days = {};
-  for (let d=start; d<=end; d=shift(d,1)) days[d]={date:d,feeds:0,breast:0,bottle:0,ml:0,unmeasured:0,sleeps:0,sleepMinutes:0,diapers:0};
+  const daily=[];
+  for (let d=start; d<=end; d=shift(d,1)) {
+    const v=summarize(records,d,clock);
+    daily.push({date:d,feeds:v.feedCount,breast:v.breastCount,bottle:v.bottleCount,ml:v.milk,
+      unmeasured:v.bottleCount-v.measured,sleeps:v.segments,sleepMinutes:v.sleepMinutes,diapers:v.diaperCount});
+  }
   const details=[];
   for (const r of records) {
-    const row = days[r.startAt.slice(0,10)];
-    if (!row) continue;
-    if (r.type === 'feeding') {
-      row.feeds++;
-      if (r.feedingMethod==='breast') row.breast++;
-      if (r.feedingMethod==='bottle') {
-        row.bottle++;
-        if (r.amountMl==null) row.unmeasured++;
-        else row.ml+=Number(r.amountMl);
-      }
-    }
-    if (r.type==='sleep') {
-      row.sleeps++;
-      row.sleepMinutes+=Math.max(0,Math.round((Date.parse(r.endAt || clock.today+'T'+clock.time)-Date.parse(r.startAt))/60000));
-    }
-    if (r.type==='diaper') row.diapers++;
+    const date=r.startAt.slice(0,10);
+    if (date<start || date>end || r.startAt>clock.today+'T'+clock.time) continue;
     // Do not forward row IDs, free-text notes or profile data.
     const {type,startAt,endAt,feedingMethod,amountMl,side,diaperKind,heightCm,weightKg}=r;
     details.push({type,startAt,endAt,feedingMethod,amountMl,side,diaperKind,heightCm,weightKg});
   }
-  const daily=Object.values(days);
   const totals={};
   for (const key of Object.keys(daily[0])) if (key!=='date') totals[key]=daily.reduce((n,row)=>n+row[key],0);
   return {start,end,totals,daily,details:details.slice(-60),omitted:Math.max(0,details.length-60)};
@@ -86,7 +76,7 @@ function report({start,end,totals:t,details},label,subject) {
     if (t.feeds && start===end && t.feeds===feeds.length && feeds.length<=16)
       lines.push('喂养时间 '+feeds.map(r=>r.startAt.slice(11,16)).join('、'));
   }
-  if (subject==='sleep'||!subject) lines.push('🌙 记录睡眠 **'+t.sleeps+' 次**，共 '+t.sleepMinutes+' 分钟，按入睡日统计。');
+  if (subject==='sleep'||!subject) lines.push('🌙 记录睡眠 **'+t.sleeps+' 段**，共 '+t.sleepMinutes+' 分钟，跨日分摊，重叠去重。');
   if (subject==='diaper'||!subject) lines.push('尿布记录 **'+t.diapers+' 次**。');
   return lines.join('\n');
 }

@@ -1,3 +1,4 @@
+import {summarize,offsetDay,evaluation} from '../front/web/daily.js';
 import { medicationMessage } from './medication.js';
 import { asleepDuringFeed, wakeReply } from './sleep.js';
 import { careAnswer, carePrefix } from './care.js';
@@ -18,12 +19,6 @@ const addDays = (date, amount) => {
   next.setDate(next.getDate() + amount);
   return next;
 };
-function minutesOf(record, until = new Date()) {
-  if (!record.startAt) return 0;
-  const end = record.endAt ? parseDate(record.endAt) : until;
-  return Math.max(0, Math.round((end - parseDate(record.startAt)) / 60000));
-}
-
 function durationText(minutes, compact = false) {
   const value = Math.max(0, Math.round(minutes));
   if (value < 60) return compact ? `${value}分` : `${value} 分钟`;
@@ -33,20 +28,12 @@ function durationText(minutes, compact = false) {
   return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
 }
 
-function summaryFor(all, day) {
-  const records = all.filter(r => r.startAt.slice(0,10) === day);
-  const feeds = records.filter((record) => record.type === 'feeding');
-  const sleeps = records.filter((record) => record.type === 'sleep');
-  return {
-    feedCount: feeds.length,
-    breastCount: feeds.filter((record) => record.feedingMethod === 'breast').length,
-    bottleCount: feeds.filter((record) => record.feedingMethod === 'bottle').length,
-    milk: feeds.reduce((sum, record) => sum + (Number(record.amountMl) || 0), 0),
-    sleepMinutes: sleeps.reduce((sum, record) => sum + minutesOf(record), 0),
-    diaperCount: records.filter((record) => record.type === 'diaper').length,
-    sleepingSince: sleeps.find(record => !record.endAt)?.startAt ?? null,
-    lastFeedAt: feeds.at(-1)?.startAt ?? null,
-  };
+function summaryFor(all,clock) {
+  const d=summarize(all,clock.today,clock);
+  const {feedCount,breastCount,bottleCount,milk,sleepMinutes,diaperCount}=d;
+  return {feedCount,breastCount,bottleCount,milk,sleepMinutes,diaperCount,
+    sleepingSince:d.items.find(i=>i.live && i.r.type==='sleep')?.r.startAt ?? null,
+    lastFeedAt:d.lastFeed?.startAt ?? null};
 }
 
 // The on-device recognizer often spells amounts and times with Chinese numerals.
@@ -357,6 +344,14 @@ async function libraryAnswer({baby,thread,text,clock,library,imageId,complete}) 
 
 export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby.records,library=async()=>[],lessons,book,tips,imageId}={}) {
   const clock = calendar(now);
+  if (!imageId && /^(?:请|帮我|我想|给我|看看|查看|看下|生成|来一份|发一下)*(?:昨日|昨天|前天)?(?:的)?(?:宝宝)?(?:日报|每日总结|每日评价)[。？?！!]*$/.test(text.replace(/\s/g,''))) {
+    const date=text.includes('前天')?clock.before:clock.yesterday;
+    const day=summarize(baby.records,date,clock);
+    const history=Array.from({length:7},(_,i)=>summarize(baby.records,offsetDay(date,-1-i),clock));
+    const entries=evaluation(day,baby.profile.birthDate,history);
+    return {engine:'records',record:null,reply:['**'+date+(date===clock.yesterday && clock.time<'08:00'?' · 日报预览':' · 宝宝日报')+'**',
+      ...entries.map(e=>'**'+e.label+' · '+e.status+'**\n'+e.text),'尿布 '+day.diaperCount+' 次。可到「分析」查看时间轴和参考依据。'].join('\n')};
+  }
   const deadline = Date.now()+39000;
   async function toolCompletion(messages,tools,json=false,{longAnswer=false}={}) {
     const remaining=deadline-Date.now();
@@ -431,7 +426,7 @@ export async function ask(baby, thread, text, {now=new Date(),read=async()=>baby
 // once, after every model call and retry has completed.
 async function dailyAnswer({tools,baby,thread,text,clock,now,deadline}) {
   const growthQuestion = growthTopic(text);
-  tools.add('today_summary',()=>summaryFor(baby.records,clock.today));
+  tools.add('today_summary',()=>summaryFor(baby.records,clock));
   const summary = await tools.call('today_summary');
   if (growthQuestion) summary.latestGrowth = await tools.call('latest_growth');
   const ageDays = (Date.parse(clock.today)-Date.parse(baby.profile.birthDate))/86400000+1;

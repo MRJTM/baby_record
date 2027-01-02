@@ -1,6 +1,6 @@
 // Cache only the public interface. No API requests, messages or personal data.
-const version = 'baby-ui-v42';
-const assets = ['/', '/styles.css', '/app.js', '/library.js', '/growth-chart.js', '/who-growth.js', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png','/icon-512.png','/baby-portraits.webp'];
+const version = 'baby-ui-v43';
+const assets = ['/', '/styles.css', '/app.js', '/daily.js', '/daily-view.js', '/library.js', '/growth-chart.js', '/who-growth.js', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png','/icon-512.png','/baby-portraits.webp'];
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(version);
   await cache.addAll(assets);

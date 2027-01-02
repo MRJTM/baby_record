@@ -32,9 +32,12 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     [baby,id,{id,type:'sleep',startAt:'2026-11-03T15:30:00'}]);
   try {
     await db.query('begin');
+    assert.deepEqual(await rows('select report_day from baby_record.daily_reports'),[]);
+    assert.equal((await rows("select has_table_privilege(current_user,'baby_record.daily_reports','insert') as writes"))[0].writes,false);
     const lessons=()=>rows('select lesson_no from baby_record.lesson_index order by lesson_no');
     assert.deepEqual(await lessons(),[]);
     const a = await create();
+    assert.deepEqual(await rows('select report_day from baby_record.daily_reports'),[]);
     const shared=await lessons();
     assert.ok(shared.length>0);
     assert.equal((await rows("select has_table_privilege(current_user,'baby_record.lesson_index','UPDATE') as can_write"))[0].can_write,false);

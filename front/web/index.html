@@ -346,18 +346,19 @@
       <section class="view view-analytics" id="view-analytics" aria-label="数据分析">
         <div class="analytics-page">
           <div class="page-intro analytics-intro">
-            <div><span class="section-kicker">从记录里，看见规律</span><h2>数据分析</h2></div>
+            <h2>每日分析</h2>
+            <button class="growth-link" data-growth-view>生长曲线 ↗</button>
           </div>
-          <section id="growth-panel" aria-label="生长曲线"></section>
+          <section id="daily-panel" aria-label="每日概览"></section>
           <div class="panel-heading daily-heading">
-            <h3>日常统计</h3>
+            <h3>每日趋势</h3>
             <div class="range-switch" id="range-switch"><button class="active" data-range="7">近 7 天</button><button data-range="14">近 14 天</button><button data-range="30">近 30 天</button></div>
           </div>
 
           <div class="metrics-grid" id="metrics-grid"></div>
 
           <section class="trend-panel">
-            <div class="panel-heading"><div><h3>每日趋势</h3><p id="trend-caption">瓶喂奶量，不含无法量化的母乳亲喂</p></div><div class="metric-switch" id="metric-switch"><button class="active" data-metric="milk">奶量</button><button data-metric="feeds">喂养次数</button><button data-metric="sleep">睡眠</button></div></div>
+            <div class="panel-heading"><div><p id="trend-caption">瓶喂奶量，不含无法量化的母乳亲喂</p></div><div class="metric-switch" id="metric-switch"><button class="active" data-metric="milk">奶量</button><button data-metric="feeds">喂养次数</button><button data-metric="sleep">睡眠</button></div></div>
             <div class="trend-chart" id="trend-chart"></div>
             <div class="chart-legend" id="chart-legend"></div>
           </section>
@@ -368,10 +369,11 @@
               <div id="feeding-composition"></div>
             </section>
             <section class="sleep-panel">
-              <div class="panel-heading"><div><h3>睡眠分布</h3><p>夜间长睡与白天小睡</p></div></div>
+              <div class="panel-heading"><div><h3>睡眠分布</h3><p>夜间 19:00–次日 06:00，其余为白天</p></div></div>
               <div id="sleep-distribution"></div>
             </section>
           </div>
+          <section id="growth-panel" aria-label="生长曲线"></section>
           <p class="analytics-footnote">统计用于观察日常节奏，不作为医学判断。母乳亲喂时长不会换算为奶量。</p>
         </div>
       </section>
@@ -438,6 +440,7 @@
   <script src="who-growth.js"></script>
   <script src="growth-chart.js"></script>
   <script src="library.js"></script>
+  <script src="daily-view.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -61,7 +61,7 @@ async function facts(tools,text,clock,includeProfile) {
       const items=[];
       if (feeding.test(text)||routine.test(text)) items.push('喂养 '+t.feeds+' 次'+
         (t.bottle?'（已知瓶喂 '+t.ml+' ml'+(t.unmeasured?'，另有 '+t.unmeasured+' 次未填量':'')+'）':''));
-      if (sleep.test(text)||routine.test(text)) items.push('睡眠 '+t.sleeps+' 次，共 '+t.sleepMinutes+' 分钟（按入睡日）');
+      if (sleep.test(text)||routine.test(text)) items.push('睡眠 '+t.sleeps+' 次，共 '+t.sleepMinutes+' 分钟（跨日分摊，重叠去重）');
       if (diaper.test(text)) items.push('换尿布 '+t.diapers+' 次');
       lines.push('**'+(label?label+' · ':'')+start+(start===end?'':' 至 '+end)+'** 记录了'+items.join('，')+'。');
     } catch (e) { lines.push(e instanceof RangeError?e.message:'这次没查到日常记录，暂时无法核对。'); }
