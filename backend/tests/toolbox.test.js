@@ -41,6 +41,11 @@ test('cover requests are bounded and use ready IDs from the correct collection',
   const result=await lessonCovers(session,['003','415','999'],signer);
   assert.deepEqual(result,{'003':'example','415':'example'});
   assert.deepEqual(requests,['youzao/0-3m/v1/assets/003-2.webp','youzao/4-6m/v1/assets/415-1.webp']);
+  requests.length=0;
+  const prepared=await lessonCovers(session,['003','415','999'],signer,true);
+  assert.deepEqual(Object.keys(prepared).sort(),['003','415']);
+  assert.deepEqual(prepared['415'],{cover:'example',video:'example'});
+  assert.deepEqual(requests.filter(k=>k.endsWith('.mp4')).sort(),['youzao/0-3m/v1/videos/003.mp4','youzao/4-6m/v1/videos/415.mp4']);
 });
 test('all six audio loops and toolbox code ship in the allowlisted site build',async()=>{
   for (const id of ['white','soft','shush','womb','rain','sea']) {

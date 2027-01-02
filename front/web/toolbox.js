@@ -3,6 +3,15 @@
 const toolbox=(()=>{
   const groups={'大运动能力':'大动作','精细运动能力':'精细动作','沟通能力':'语言沟通','问题解决能力':'认知探索','社交能力':'社交互动'};
   const white='https://commons.wikimedia.org/wiki/File:Whitenoisesound.ogg';
+  // Short trial timers, not clinical recommendations.
+  const tips={
+    shush:{minutes:3,when:'犯困、抱着还有点烦躁时',why:'一长一短的轻嘘声，配合轻拍，看看宝宝能否慢慢安静下来。'},
+    womb:{minutes:3,when:'睡前喜欢听有节奏的声音时',why:'模拟心跳和低沉水声，给宝宝一个稳定的节奏。听着更兴奋就停。'},
+    white:{minutes:5,when:'午睡时，外面偶尔有说话声',why:'均匀的沙沙声能让轻微杂音不那么突出。环境安静时可以不用。'},
+    soft:{minutes:5,when:'觉得普通白噪声太尖时',why:'减弱高频，保留低沉的沙沙声。可以试试宝宝是否更喜欢这种音色。'},
+    rain:{minutes:5,when:'洗完澡、准备关灯时',why:'用细雨声作为固定的睡前信号，陪宝宝从玩耍过渡到休息。'},
+    sea:{minutes:5,when:'睡前想从互动慢慢安静下来时',why:'跟着浪声的起伏放慢轻拍的节奏。宝宝安静后就可以关掉。'}
+  };
   const sounds=[
     ['shush','轻声嘘嘘','安抚声','人声轻嘘，短长交替','嘘声 妈妈 嘘嘘声 shh','akoecreative/790619','M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2'],
     ['womb','模拟子宫声','安抚声','低沉水声与心跳','子宫内 胎内 母体 心音 心跳声','blackatomproductions/617259','M3 12h4l3-8 4 16 3-8h4'],
@@ -10,10 +19,15 @@ const toolbox=(()=>{
     ['soft','低频白噪声','环境噪声','滤去高频，听感更柔和','白噪音 低频噪声 柔和','白噪声','M3 9q4-5 9 0t9 0M3 16q4-5 9 0t9 0'],
     ['rain','公园细雨','自然声','细密的雨滴落在叶间','下雨声 小雨 雨声 雨天','myLoop/849800','M6 14a4 4 0 0 1 1-8 6 6 0 0 1 11 1 4 4 0 0 1 0 8H8M8 18l-1 2m6-2-1 2m6-2-1 2'],
     ['sea','海边轻浪','自然声','轻缓的海水拍岸声','大海 海浪声 潮汐 海水 波浪','kkenny101/852826','M2 8q2 2 5 0t5 0 5 0 5 0M2 13q2 2 5 0t5 0 5 0 5 0M2 18q2 2 5 0t5 0 5 0 5 0']
-  ].map(([id,title,group,note,tags,credit,path])=>({id,title,group,note,tags,credit,path}));
+  ].map(([id,title,group,note,tags,credit,path])=>({id,title,group,note,tags,credit,path,...tips[id]}));
+  function soundCard(s){
+    return '<button data-sound="'+s.id+'"><span class="sound-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+s.path+'"/></svg></span>'+
+      '<span class="sound-guide"><b>'+s.title+'<em>建议先试 '+s.minutes+' 分钟</em></b>'+
+      '<span>'+s.when+'</span><small>'+s.why+'</small></span><i aria-hidden="true">▶</i></button>';
+  }
   const size=12;
   let mode='video',age='',group='',page=0,lessons=null,failed=false,session=0,loading=false;
-  let searchTimer, coverController, loadingSound, context, current, duration=10, ticker;
+  let searchTimer, coverController, loadingSound, context, current, duration=0, ticker;
   const dialog=()=>$('#tool-video');
   const escape=val=>escapeHtml(String(val??''));
   const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[ ·，。、~～—–-]/g,'');
@@ -34,30 +48,89 @@ const toolbox=(()=>{
   function closeVideo(){
     const box=dialog();
     if (box.open) box.close();
-    box.querySelector('video')?.pause();
+    const video=box.querySelector('video');
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
     box.replaceChildren();
   }
-  function showVideo(item){
+  function playVideo(item,cardButton) {
+    const body=dialog().querySelector('.lesson');
+    const video=document.createElement('video');
+    const status=document.createElement('div');
+    status.className='play-status';
+    status.setAttribute('role','status');
+    status.textContent='正在加载视频…';
+    video.controls=true;
+    video.playsInline=true;
+    video.setAttribute('aria-label',item.title+'视频');
+    const poster=cardButton.querySelector('img')?.src;
+    if (poster) video.poster=poster;
+    body.replaceChildren(video,status);
+    const live=()=>video.isConnected && dialog().open && state.view==='toolbox';
+    function retry() {
+      if (!live()) return;
+      cardButton.prepared=null;
+      const button=document.createElement('button');
+      button.textContent='视频加载失败，点此重试';
+      button.onclick=()=>playVideo(item,cardButton);
+      body.replaceChildren(button);
+    }
+    video.onerror=retry;
+    video.onplay=()=>pauseLessons(video);
+    video.onloadeddata=()=>{if (!status.firstElementChild) status.replaceChildren();};
+    function start(url) {
+      if (!live()) return;
+      video.src=url;
+      if (document.hidden) { status.replaceChildren(); return; }
+      video.play().catch(async err=>{
+        if (!live() || err.name!=='NotAllowedError' || document.hidden) return;
+        // A cold tap before the signed URL arrives may lose user activation.
+        video.muted=true;
+        try {
+          await video.play();
+          if (!live()) return;
+          const unmute=document.createElement('button');
+          unmute.textContent='已静音播放 · 打开声音';
+          unmute.onclick=()=>{video.muted=false;};
+          video.onvolumechange=()=>{if (!video.muted) status.replaceChildren();};
+          if (!item.silent) status.replaceChildren(unmute);
+        } catch { if (live()) status.textContent='请点视频上的播放键'; }
+      });
+    }
+    // Never wait for chapter thumbnails before starting a prepared clip.
+    const ready=cardButton.prepared;
+    const warm=ready && Date.now()-ready.signedAt<300000;
+    if (warm) start(ready.video);
+    request('/lessons/'+item.id,{signal:AbortSignal.timeout?.(20000)}).then(data=>{
+      if (!live()) return;
+      if (!warm) start(data.video);
+      body.append(lessonChapters(video,data.frames));
+    }).catch(()=>{if (!warm) retry();});
+  }
+  function showVideo(item,cardButton){
     closeVideo();
     const box=dialog();
     const info=item.caution?'<p class="tool-warning"><b>仅供家长查阅 · 请勿跟做</b>'+escape(item.caution)+'</p>':'';
-    box.innerHTML='<header><b>'+item.min+'～'+item.max+' 个月 · '+escape(item.group)+'</b><button aria-label="关闭课程" data-dismiss>×</button></header>'+
-      info+'<div class="lesson"><button class="lesson-open" data-lesson="'+item.id+'" aria-expanded="false">'+
-      '<span><i>▶</i></span><b>'+escape(item.title)+'</b><small>'+(item.silent?'无声课程 · ':'')+'播放完整视频</small></button><div class="lesson-media" aria-live="polite"></div></div>'+
+    box.innerHTML='<header><b>'+item.min+'～'+item.max+' 个月 · '+escape(item.group)+(item.silent?' · 无声课程':'')+'</b><button aria-label="关闭课程" data-dismiss>×</button></header>'+
+      '<h3>'+escape(item.title)+'</h3>'+info+'<div class="lesson"></div>'+
       (item.action?'<p><b>'+(item.caution?'替代玩法':'一起试试')+'</b>'+escape(item.action)+'</p>':'')+
       (item.observe?'<p><b>观察宝宝</b>'+escape(item.observe)+'</p>':'');
     box.showModal();
     box.scrollTop=0;
-    if (!item.caution) toggleLesson(box.querySelector('[data-lesson]'),true);
+    playVideo(item,cardButton);
   }
   const card=item=>'<button data-video="'+item.id+'"><span class="tool-cover"><i>▶</i>'+
     (item.silent?'<em>无声</em>':'')+'</span><b>'+escape(item.title)+'</b><small>'+item.min+'～'+item.max+' 个月 · '+escape(item.group)+'</small>'+
-    (item.caution?'<small class="for-parent">家长查阅</small>':'')+'</button>';
+    (item.caution?'<small class="for-parent">家长查阅 · 请勿跟做</small>':'')+'</button>';
   async function covers(items) {
     if (!items.length) return;
     const controller=coverController=new AbortController();
     try {
-      const urls=await request('/lessons/covers?ids='+items.map(x=>x.id).join(','),{signal:controller.signal});
+      const signedAt=Date.now();
+      const urls=await request('/lessons/covers?play=1&ids='+items.map(x=>x.id).join(','),{signal:controller.signal});
       if (controller.signal.aborted) return;
       for(const item of items) {
         const frame=$('[data-video="'+item.id+'"] .tool-cover');
@@ -66,7 +139,9 @@ const toolbox=(()=>{
         img.alt='';
         img.loading='lazy';
         img.onerror=()=>img.remove();
-        img.src=urls[item.id];
+        const media=urls[item.id];
+        if (media.video) frame.parentElement.prepared={signedAt,video:media.video};
+        img.src=media.cover||media;
         frame.prepend(img);
       }
     } catch { /* A missing thumbnail does not prevent opening a course. */ }
@@ -76,7 +151,7 @@ const toolbox=(()=>{
     const words=$('#tools-query').value.trim().split(/\s+/).map(fold).filter(Boolean);
     const hits=s=>words.every(w=>s.includes(w));
     const clips=(lessons||[]).filter(x=>hits(x.search));
-    const tracks=sounds.filter(x=>hits(fold([x.title,x.group,x.tags,x.note,'哄睡音频 助眠 声音'].join(' '))));
+    const tracks=sounds.filter(x=>hits(fold([x.title,x.group,x.tags,x.note,x.when,x.why,'哄睡音频 助眠 声音'].join(' '))));
     if (auto && words.length && (mode==='video'?!clips.length && tracks.length:!tracks.length && clips.length)) {
       mode=mode==='video'?'sound':'video'; group=''; age=''; page=0;
     }
@@ -103,7 +178,11 @@ const toolbox=(()=>{
       return;
     }
     if (!video) {
-      results.innerHTML='<div class="sound-list">'+visible.map(s=>'<button data-sound="'+s.id+'"><span class="sound-icon"><svg viewBox="0 0 24 24"><path d="'+s.path+'"/></svg></span><span><b>'+s.title+'</b><small>'+s.note+'</small></span><i>▶</i></button>').join('')+'</div>'+
+      results.innerHTML='<div class="sound-list">'+visible.map(soundCard).join('')+'</div>'+
+        '<details class="sound-sources"><summary>更多婴儿安抚音频 · 外部试听</summary>'+
+        '<p>打开后请先调低音量。外部播放不受本页定时控制。</p>'+
+        '<a target="_blank" rel="noopener noreferrer" href="https://music.apple.com/cn/album/happiest-baby-super-soothing-white-noise-loopable/1536718409">儿科医生 Harvey Karp 的白噪声专辑 · Apple Music，完整播放可能需要订阅 ↗</a>'+
+        '<a target="_blank" rel="noopener noreferrer" href="https://mynoise.net/NoiseMachines/inUteroSoundGenerator.php">myNoise 模拟子宫声 · 可调节心跳和呼吸声 ↗</a></details>'+
         '<details class="sound-sources"><summary>声音来源与使用说明</summary><p>节选、调节音量并处理循环。低频版本由白噪声滤波得到。模拟子宫声为合成环境音。</p>'+
         sounds.filter(x=>x.id!=='soft').map(x=>{
           const [name,n]=x.credit.split('/');
@@ -181,7 +260,7 @@ const toolbox=(()=>{
     const prev=current;
     if (prev?.sound===sound && (prev.until||loadingSound)) {stopAudio(true);return;}
     stopAudio();
-    const item=current=prev?.sound===sound?prev:{sound,remaining:duration*60};
+    const item=current=prev?.sound===sound?prev:{sound,remaining:(duration||sound.minutes)*60};
     const controller=loadingSound=new AbortController();
     const timeout=setTimeout(()=>{
       if (current===item && loadingSound===controller) { stopAudio(); toast('声音加载超时，请重试'); }
@@ -224,6 +303,8 @@ const toolbox=(()=>{
   }
   function reset(){
     stop();
+    duration=0;
+    $('#tools-audio select').value='0';
     session++;
     lessons=null; loading=false; failed=false;
     mode='video'; group=''; age=''; page=0;
@@ -232,12 +313,12 @@ const toolbox=(()=>{
   }
   function bind(){
     $('#tools-audio').innerHTML='<div class="sound-control"><b id="sound-status">定时关闭</b><button id="sound-toggle" hidden></button><button id="sound-stop" hidden>停止</button>'+
-      '<select aria-label="定时关闭">'+[5,10,15,20].map(m=>'<option value="'+m+'" '+(duration===m?'selected':'')+'>'+m+' 分钟</option>').join('')+'</select></div>'+
-      '<p>请先调低音量，远离宝宝头部，短时播放。离开工具箱或锁屏时停止。</p>';
+      '<select aria-label="定时关闭"><option value="0">按建议时长</option>'+[3,5,10,15,20].map(m=>'<option value="'+m+'">'+m+' 分钟</option>').join('')+'</select></div>'+
+      '<p>先确认宝宝不饿、尿布干爽。调低音量，设备尽量远离宝宝头部。安静下来或更烦躁时就停。<br>时长仅供试用，离开工具箱或锁屏即停。</p>';
     $('#tools-audio select').onchange=e=>{
       duration=Number(e.target.value);
       if (current) {
-        current.remaining=duration*60;
+        current.remaining=(duration||current.sound.minutes)*60;
         if (current.until) schedule();
         else updateAudio();
       }
@@ -252,10 +333,11 @@ const toolbox=(()=>{
     $('#tools-query').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur();});
     $('#tools-results').addEventListener('change',e=>{if(e.target.tagName==='SELECT') setPage(Number(e.target.value));});
     $('#view-toolbox').addEventListener('click',e=>{
+      if (e.target.closest('.sound-sources a')) stopAudio();
       const button=e.target.closest('button');
       if (!button) return;
       const d=button.dataset;
-      if (d.video) return showVideo(lessons.find(x=>x.id===d.video));
+      if (d.video) return showVideo(lessons.find(x=>x.id===d.video),button);
       if (d.sound) return playSound(sounds.find(x=>x.id===d.sound));
       if ('reload' in d) return open();
       if ('step' in d) return setPage(page+Number(d.step));
@@ -271,8 +353,6 @@ const toolbox=(()=>{
     });
     dialog().onclick=e=>{
       if(e.target.closest('[data-dismiss]')) return closeVideo();
-      const target=e.target.closest('[data-lesson]');
-      if (target) toggleLesson(target,true);
     };
     dialog().addEventListener('cancel',e=>{e.preventDefault();closeVideo();});
     document.addEventListener('visibilitychange',()=>{if (document.hidden && current) stopAudio();});

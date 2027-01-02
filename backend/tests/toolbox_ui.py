@@ -16,28 +16,62 @@ with sync_playwright() as pw:
         rows=[dict(id='043',title='趴趴时间',terms=['练趴'],min=0,max=3,skill='大运动能力'),
               dict(id='412',title='纸的世界',terms=[],min=4,max=6,skill='精细运动能力',caution='纸张易撕碎')]
         pg.route('**/api/lessons',lambda r:r.fulfill(json=rows))
-        pg.route('**/api/lessons/covers*',lambda r:r.fulfill(json={}))
+        pg.route('**/api/lessons/covers*',lambda r:r.fulfill(json={key:dict(cover='/icon-180.png',video='/demo.mp4') for key in ['043','412']}))
+        pg.route('**/api/lessons/043',lambda r:r.fulfill(json=dict(video='/demo.mp4',frames=[dict(at=2,image='/icon-180.png')])))
+        pg.route('**/api/lessons/412',lambda r:r.fulfill(json=dict(video='/demo.mp4',frames=[])))
+        pg.route('**/demo.mp4',lambda r:r.fulfill(status=404))
         pg.goto(os.environ.get('URL','http://127.0.0.1:18842/')+'#toolbox')
         expect(pg.locator('[data-video]')).to_have_count(2)
         pg.locator('[data-group="精细动作"]').tap()
         expect(pg.locator('[data-video]')).to_have_count(1)
+        expect(pg.locator('[data-video="412"]')).to_contain_text('请勿跟做')
+        expect(pg.locator('[data-video="412"] img')).to_have_count(1)
+        # Observe the actual tap handler before the media server responds.
+        pg.evaluate("""() => {
+          window.actions=[];
+          const play=HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play=function(){
+            if(this.tagName==='VIDEO') actions.push([this.getAttribute('src'),window.inTap]);
+            return play.call(this);
+          };
+          document.addEventListener('click',()=>window.inTap=true,true);
+          document.addEventListener('click',()=>window.inTap=false);
+        }""")
         pg.locator('[data-video="412"]').tap()
         expect(pg.locator('.tool-warning')).to_be_visible()
-        expect(pg.locator('video')).to_have_count(0)
+        assert pg.evaluate("actions")==[['/demo.mp4',True]]
         pg.locator('[data-dismiss]').tap()
         pg.locator('#tools-query').fill('抬头')
-        expect(pg.locator('[data-video="043"]')).to_be_visible()
+        expect(pg.locator('[data-video="043"] img')).to_have_count(1)
+        pg.locator('[data-video="043"]').tap()
+        assert pg.evaluate("actions")==[['/demo.mp4',True]]*2
+        expect(pg.locator('#tool-video .lesson-open')).to_have_count(0)
+        expect(pg.locator('#tool-video .lesson > button')).to_contain_text('重试')
+        pg.locator('[data-dismiss]').tap()
+        pg.locator('#tools-query').fill('午睡')
+        expect(pg.locator('[data-sound="white"]')).to_be_visible()
         pg.locator('#tools-query').fill('子宫')
         expect(pg.locator('[data-sound="womb"]')).to_be_visible()
         pg.locator('#tools-query').fill('')
         expect(pg.locator('[data-sound]')).to_have_count(6)
-        pg.locator('[data-sound="white"]').tap()
+        for tag in ('em','small','span'):
+            notes=pg.locator('.sound-guide '+tag).all_text_contents()
+            assert len(notes)==6 and all(notes)
         status=pg.locator('#sound-status')
+        pg.locator('[data-sound="womb"]').tap()
+        expect(status).to_contain_text('剩余')
+        pg.clock.fast_forward(181000)
+        expect(status).to_have_text('定时关闭')
+        pg.locator('[data-sound="white"]').tap()
+        expect(status).to_contain_text('剩余')
+        pg.clock.fast_forward(185000)
         expect(status).to_contain_text('剩余')
         pg.locator('#tools-audio select').select_option('5')
         pg.clock.fast_forward(301000)
         expect(status).to_have_text('定时关闭')
         pg.locator('[data-sound="shush"]').tap()
+        expect(status).to_contain_text('剩余')
+        pg.clock.fast_forward(185000)
         expect(status).to_contain_text('剩余')
         pg.locator('#sound-toggle').tap()
         expect(status).to_contain_text('已暂停')
@@ -47,4 +81,4 @@ with sync_playwright() as pw:
         expect(status).to_have_text('定时关闭')
         assert not writes and not errors,(writes,errors)
         br.close()
-        print(browser.name,'PASS, search, reference guard, timer, pause and view transition')
+        print(browser.name,'PASS, single tap, retry, reference guard, scenario search, audio tips, default and custom timers, pause and view transition')

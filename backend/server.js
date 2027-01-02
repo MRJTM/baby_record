@@ -382,7 +382,7 @@ async function api(req,res,url) {
   }
   if (route==='/api/lessons' && method==='GET') return send(res,200,await session(browseLessons));
   if (route==='/api/lessons/covers' && method==='GET') {
-    const covers=await lessonCovers(session,(url.searchParams.get('ids')||'').split(','));
+    const covers=await lessonCovers(session,(url.searchParams.get('ids')||'').split(','),undefined,url.searchParams.get('play')==='1');
     if (!covers) fail(400,'课程编号无效');
     return send(res,200,covers);
   }

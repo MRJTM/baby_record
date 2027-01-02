@@ -637,7 +637,24 @@ const lessonObserver=typeof IntersectionObserver!=='undefined' && new Intersecti
     lessonMedia(item.target).catch(()=>{});
   }
 });
-async function toggleLesson(button,full=false) {
+function lessonChapters(video,frames) {
+  const seek=document.createElement('div');
+  seek.className='lesson-chapters';
+  frames.forEach(({image,at})=>{
+    const item=document.createElement('button');
+    const thumb=document.createElement('img');
+    thumb.alt='';
+    thumb.src=image;
+    thumb.onerror=()=>thumb.remove();
+    const label=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
+    item.append(thumb,label);
+    item.setAttribute('aria-label','跳到 '+label);
+    item.onclick=()=>{video.currentTime=at; video.play().catch(()=>{});};
+    seek.append(item);
+  });
+  return seek;
+}
+async function toggleLesson(button) {
   const box=button.nextElementSibling;
   if (button.getAttribute('aria-expanded')==='true') {
     box.querySelector('video')?.pause();
@@ -663,28 +680,14 @@ async function toggleLesson(button,full=false) {
       button.signed=null;
       box.textContent='播放链接可能已过期，点上方按钮重新加载。';
     };
-    const seek=document.createElement('div');
-    seek.className='lesson-chapters';
-    data.frames.forEach(({image,at})=>{
-      const item=document.createElement('button');
-      const thumb=document.createElement('img');
-      thumb.alt='';
-      thumb.src=image;
-      thumb.onerror=()=>thumb.remove();
-      const label=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
-      item.append(thumb,label);
-      item.setAttribute('aria-label','跳到 '+label);
-      item.onclick=()=>{video.currentTime=at; video.play().catch(()=>{});};
-      seek.append(item);
-    });
-    box.replaceChildren(video,seek);
-    const start=full?0:data.start;
+    box.replaceChildren(video,lessonChapters(video,data.frames));
+    const start=data.start;
     video.src=data.video+'#t='+start;
     // Safari may require a second tap on its native control after an async fetch.
     video.onloadedmetadata=()=>{
       if (video.currentTime<1 && start<video.duration) video.currentTime=start;
     };
-    if (state.view===(full?'toolbox':'agent') && !document.hidden) {
+    if (state.view==='agent' && !document.hidden) {
       button.scrollIntoView({block:'nearest'});
       box.scrollIntoView({block:'nearest'});
       video.play().catch(()=>{});
