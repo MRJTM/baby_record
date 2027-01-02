@@ -3,7 +3,6 @@ import { ageOn, requestedAge, lessonPrefix, fmt } from './lessons.js';
 import { educationOverview, overviewScope } from './education.js';
 
 export const bookPrefix='成长手册 · ';
-const source='《0～3岁宝宝发育测评与早教启蒙训练》';
 const topics=[
   ['精细动作',/精细|手眼|小手|握|拍击|捏|翻书|套碗|画线|涂鸦|折纸|积木/],
   ['大动作',/大动作|大运动|趴|抬头|翻身|侧翻|支撑|爬|坐稳|站立|扶站|迈步|走路|跑步|踢球|跳远|平衡/],
@@ -88,7 +87,7 @@ export async function bookAnswer({baby,thread,text,clock,book,lessons,complete})
       book(age), lessons && age<=6 ? Promise.resolve().then(()=>lessons(age)).catch(()=>[]) : []
     ]);
     if (items.length || !/书中|书里|这本书|按书|书上|手册|早教书/.test(q)) {
-      const answer=await educationOverview({age,question:text,rows:items,scope,clips,complete,bookPrefix,source});
+      const answer=await educationOverview({age,question:text,rows:items,scope,clips,complete,bookPrefix});
       if (answer) return answer;
     }
   }
@@ -104,8 +103,8 @@ export async function bookAnswer({baby,thread,text,clock,book,lessons,complete})
   if (byAge && /说话/.test(q)) {
     const speech=rows.filter(g=>g.skill==='阶段概览' && [20,88,108].includes(g.page_no));
     if (!speech.length) return;
-    return result(['从发声到表达',...speech.map(g=>'- **'+g.activity+'**　'+g.method+g.observation+'（第'+g.page_no+'页）'),
-      '> 据'+source+'整理。不同宝宝开口时间有差异。'].join('\n'));
+    return result(['从发声到表达',...speech.map(g=>'- **'+g.activity+'**　'+g.method+g.observation),
+      '不同宝宝开口时间有差异。'].join('\n'));
   }
   const prior=previous?rows.filter(g=>last.includes(formatTitle(g)+'\n')).sort((a,b)=>last.indexOf(formatTitle(a))-last.indexOf(formatTitle(b))):[];
   const ordinal=q.match(/第([一二三四五六七八九1-9])(?:个|项|条|点|部分)/)?.[1];
@@ -119,8 +118,7 @@ export async function bookAnswer({baby,thread,text,clock,book,lessons,complete})
     about && /一次|做完|结果|下结论/.test(q)?6:
     about && !topic && /注意|准备|准确|环境/.test(q)?7:null;
   const note=rows.find(g=>g.skill==='测评方法' && g.page_no===(page||intro)) || (page && stage);
-  if (note) return result([note.activity,'**'+note.skill+'**　'+note.method,note.observation,
-    '> 据'+source+'第'+note.page_no+'页整理'].join('\n'));
+  if (note) return result([note.activity,'**'+note.skill+'**　'+note.method,note.observation].join('\n'));
   let choices=rows.filter(g=>!['测评方法','阶段概览'].includes(g.skill) &&
     (page?g.page_no===page:byAge || hasAge(g,age)));
   if (topic) choices=choices.filter(g=>g.skill===topic);
@@ -163,14 +161,13 @@ export async function bookAnswer({baby,thread,text,clock,book,lessons,complete})
     if (second && !topic && !overview) chosen.push(second);
   }
   const parts=[heading];
-  if (byAge) parts.push('这是书里介绍相关练习的月龄，宝宝不一定在这时就能独立完成。');
+  if (byAge) parts.push('这是可以尝试相关练习的月龄，宝宝不一定在这时就能独立完成。');
   if (overview && stage) {
-    parts.push('**这个阶段可以观察什么**',stage.method,stage.observation,
-      '> 据'+source+'第'+stage.page_no+'页整理');
+    parts.push('**这个阶段可以观察什么**',stage.method,stage.observation);
   } else if (overview) {
     const skills=new Map();
     for (const [g] of sorted) if (!skills.has(g.skill)) skills.set(g.skill,g);
-    parts.push('**这个阶段可以观察什么**',...[...skills.values()].map(g=>'- **'+g.skill+'**　'+g.observation+'（第'+g.page_no+'页）'));
+    parts.push('**这个阶段可以观察什么**',...[...skills.values()].map(g=>'- **'+g.skill+'**　'+g.observation));
   }
   const eligible=lessons && !byAge && !/不要视频|不用视频|只看图|纯文字/.test(q)
     && chosen.some(g=>g.lesson_nos?.length);
@@ -185,7 +182,6 @@ export async function bookAnswer({baby,thread,text,clock,book,lessons,complete})
     parts.push('### '+formatTitle(g),'**可以这样做**　'+g.method);
     if (!overview || stage) parts.push('**观察反应**　'+g.observation);
     if (g.figure_id && !/纯文字|只要文字|不要图|不用图/.test(q)) parts.push('书中插图 '+g.figure_id+' · '+g.activity);
-    parts.push('> 据'+source+'第'+g.page_no+'页整理');
     const clip=(g.lesson_nos||[]).map(id=>clips.find(r=>r.lesson_no===id && !used.has(id) &&
       !r.guide?.reference && Number.isInteger(r.guide?.at) && r.guide.at>=0 && hasAge(r,page?g.min_month:age) && r.cues?.length))
       .find(Boolean);

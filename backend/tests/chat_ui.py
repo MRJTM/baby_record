@@ -202,6 +202,43 @@ with sync_playwright() as pw:
         expect(page.locator("#field-date")).to_have_value("2026-10-01")
         page.locator("#close-dialog").tap()
         expect(page.locator('[data-edit-record="feed"]')).to_be_in_viewport()
+        tab("agent")
+        page.locator("#new-chat").first.tap()
+        expect(page.locator("#quick-prompts button")).to_have_count(2)
+        expect(page.locator("[data-prompt*='喂']")).to_have_count(0)
+        before=len(sent)
+        page.locator("#quick-prompts button").first.tap()
+        expect(entry).to_have_value("现在适合跟宝宝玩什么早教游戏？")
+        assert len(sent)==before
+        # Render an older saved overview, including its original citation lines.
+        legacy=(
+            "成长手册 · 2个月 · 早教指南\n试试轮流说话。\n> 阶段参考　《测试》第20页\n"
+            "### 语言 · 对话\n**怎么做**　轻声打招呼。等一等。\n**看什么**　有没有回应。\n"
+            "书中插图 21-1 · 对话\n> 语言参考　第21页、第22页\n示范 011 · 00:10 · 互动\n"
+            "### 认知 · 追视\n**怎么做**　看看玩具。\n**看什么**　视线变化。"
+        )
+        page.unroute("**/api/babies/b/agent")
+        def overview(route):
+            data=route.request.post_data_json
+            assert data["submitted"] is True
+            sent.append(data["text"])
+            route.fulfill(json={**data,"question":data["text"],"reply":legacy})
+        page.route("**/api/babies/b/agent",overview)
+        page.route("**/api/book/figures/*",lambda route: route.fulfill(status=503,json={}))
+        page.route("**/api/lessons/*",lambda route: route.fulfill(status=503,json={}))
+        entry.fill("二月龄宝宝应该早教什么")
+        page.locator(".composer-button.send").tap()
+        guide=page.locator(".assistant .message-content").last
+        expect(guide.locator(".guide-card")).to_have_count(2)
+        expect(guide.locator("[data-figure]")).to_have_text("插图加载失败，点此重试")
+        expect(guide.locator("[data-lesson]")).to_be_visible()
+        assert "页" not in guide.text_content() and "《" not in guide.text_content()
+        expect(page.locator("#quick-prompts")).to_be_hidden()
+        expect(page.locator(".parsed-record,[data-recover-turn]")).to_have_count(0)
+        expect(guide.locator("details[open]")).to_have_count(0)
+        guide.locator("summary").first.tap()
+        expect(guide.locator("details[open]")).to_contain_text("有没有回应")
+        assert len(sent)==before+1 and sent[-1]=="二月龄宝宝应该早教什么"
         assert js("micCalls===0") and not removed_assets, removed_assets
         assert not errors, errors
         print(

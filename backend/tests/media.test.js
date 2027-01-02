@@ -21,7 +21,8 @@ test('paired media requires approved association, age and available playback',as
   assert.ok(!r.record && !r.records);
   for(const lessons of [async()=>[],async()=>[{...lesson,max_month:3}],async()=>[{...lesson,guide:null}],async()=>[{...lesson,lesson_no:'421'}],async()=>{throw Error('offline')}]) {
     const a=await bookAnswer({...options,clock,baby,thread,text,lessons});
-    assert.match(a.reply,/第42页/);
+    assert.match(a.reply,/书中插图 42-1 · 看镜子/);
+    assert.doesNotMatch(a.reply,/第42页/);
     assert.doesNotMatch(a.reply,/示范 4/);
   }
 });

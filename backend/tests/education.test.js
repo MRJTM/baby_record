@@ -22,7 +22,7 @@ test('短问和完整提问检索同月全部活动和可推荐课程，模型�
     const payload=JSON.parse(init.body);
     calls.push(payload);
     return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({
-      intro:'按宝宝兴趣来',sections:[{skill:'语言',how:'和宝宝说句话',watch:'等他回应'},
+      intro:'按宝宝兴趣来',sections:[{skill:'语言',brief:'轮流说话',how:'和宝宝说句话',watch:'等他回应'},
         {skill:'错误领域',how:'错误',watch:'错误'},{skill:'认知',how:'示范 999 · 01:00 · 错误',watch:'错误'}]
     })}}]});
   });
@@ -34,7 +34,8 @@ test('短问和完整提问检索同月全部活动和可推荐课程，模型�
     assert.equal((reply.match(/^### /gm)||[]).length,6);
     assert.equal((reply.match(/书中插图/g)||[]).length,3);
     assert.match(reply,/按宝宝兴趣来[\s\S]*和宝宝说句话[\s\S]*方法7/);
-    assert.doesNotMatch(reply,/错误|999|不适龄/);
+    assert.match(reply,/\*\*一句话\*\*　轮流说话/);
+    assert.doesNotMatch(reply,/错误|999|不适龄|第\d+页|《/);
   }
   assert.equal(calls.length,3);
   for (const request of calls) {
@@ -75,4 +76,16 @@ test('指定玩法、限定方面、表格和纯文字分别处理，追问以�
   const shared=await query('2月龄早教',{book:async()=>[]});
   assert.equal(shared.engine,'lessons');
   assert.doesNotMatch(shared.reply,/成长手册|书中插图|第\d+页/);
+});
+
+test('早教图文优先展示带图活动，两种问法均不产生记录或补记',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('offline')});
+  const noFirstImage=rows.map(g=>g.skill==='认知'?{...g,figure_id:null}:g);
+  for (const text of ['二月龄宝宝应该早教什么','2 月龄宝宝可以做什么早教']) {
+    const result=await ask(baby,'x',text,{...options,book:async()=>noFirstImage,complete:undefined});
+    assert.equal(result.engine,'book');
+    assert.match(result.reply.split('### ')[1],/书中插图/);
+    assert.doesNotMatch(result.reply,/第\d+页|《|瓶喂 120/);
+    assert.ok(!result.record && !result.records && !result.wakeAt && !result.draft);
+  }
 });

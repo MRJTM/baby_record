@@ -90,6 +90,10 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     // The same-day 03:00 bath must be in the past even during overnight CI.
     t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-01-02T12:00:00+08:00')});
     const talk = (baby,text,id=randomUUID()) => chat(fn=>fn(db),baby,{text,id,threadId:randomUUID()});
+    for (const text of ['12 点瓶喂 120 毫升','母乳喂养，从 10 点 50 到 11 点 20']) {
+      await assert.rejects(talk(first,text),/旧版快捷示例未发送/);
+    }
+    assert.equal((await rows('select id from baby_record.records')).length,0);
     const batch = '2026年10月12日上午九点半打了乙肝疫苗，2026年10月13号做了体检，身高60厘米，体重9斤，头围39厘米';
     const key = randomUUID();
     const saved = await talk(first,batch,key);
@@ -143,6 +147,8 @@ test('隔离账号、宝宝、聊天与记录，撤销记录保留原对话', as
     await changeRecord(db,second,null,entry.id);
     assert.match((await talk(second,'上次吃B3是几点？')).reply,/没查到/);
     assert.match((await talk(second,'上次吃D4是几点？')).reply,/两滴/);
+    const manual=await chat(fn=>fn(db),first,{id:randomUUID(),threadId:randomUUID(),text:'12 点瓶喂 120 毫升',submitted:true});
+    assert.equal(manual.record.amountMl,120);
     await identify('');
     assert.deepEqual(await rows('select * from baby_record.babies'),[]);
     assert.deepEqual(await rows('select * from baby_record.imports'),[]);

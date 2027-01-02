@@ -574,7 +574,7 @@ function resetChat() {
   const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
   state.messages = [{
     role: 'assistant',
-    content: `${greeting}，我是**小漪** 👋\n输入「刚才瓶喂 120 毫升」，也可以问我今天的吃睡情况。`,
+    content: `${greeting}，我是**小漪** 👋\n告诉我宝宝刚才做了什么，或者问问今天的吃睡情况。`,
     time: new Date(),
   }];
   renderMessages();
@@ -716,10 +716,15 @@ async function showBookFigure(button) {
     if (!button.isConnected || state.user?.id!==account) return;
     const img=new Image();
     img.alt=button.dataset.title;
-    img.src='data:image/webp;base64,'+data.webp;
-    await img.decode();
+    await new Promise((resolve,reject)=>{
+      img.onload=resolve;
+      img.onerror=reject;
+      img.src='data:image/webp;base64,'+data.webp;
+    });
     if (button.isConnected && state.user?.id===account) button.replaceChildren(img);
   } catch {
+    if (!button.isConnected || state.user?.id!==account) return;
+    bookImages.get(state.user)?.delete(button.dataset.figure);
     button.textContent='插图加载失败，点此重试';
   } finally { button.disabled=false; }
 }
@@ -730,10 +735,44 @@ const bookObserver=typeof IntersectionObserver!=='undefined' && new Intersection
   }
 },{rootMargin:'120px'});
 
+function bookFigure(line) {
+  const match=/^书中插图 ([1-9]\d{0,2}-[1-9]) · (.{1,50})$/.exec(line || '');
+  if (!match) return '';
+  const title=escapeHtml(match[2]);
+  return '<figure class="book-art"><button data-figure="'+match[1]+'" data-title="'+title+'" aria-label="查看'+title+'插图" aria-expanded="false">正在加载插图…</button></figure>';
+}
+
+// Consume only a complete activity. Unexpected lines still go through the
+// normal, escaped Markdown renderer, including any closing advice.
+function guideCard(lines,start,book) {
+  let i=start+1;
+  const brief=lines[i]?.match(/^\*\*一句话\*\*\s+(.+)/)?.[1];
+  if (brief) i++;
+  const how=lines[i]?.match(/^\*\*怎么做\*\*\s+(.+)/)?.[1];
+  const watch=lines[i+1]?.match(/^\*\*看什么\*\*\s+(.+)/)?.[1];
+  if (!how || !watch) return;
+  i+=2;
+  const art=book?bookFigure(lines[i]):'';
+  if (art) i++;
+  const silent=lines[i]==='原片无声，请看画面字幕。';
+  const clip=lessonButton(lines[i+Number(silent)] || '');
+  if (clip) i+=1+Number(silent);
+  const preview=brief || how.match(/^.+?[。！？](?:[”」])?/)?.[0] || how;
+  return {next:i,html:'<section class="guide-card"><h3>'+inlineReply(lines[start].slice(4))+'</h3>'+
+    '<p>'+inlineReply(preview)+'</p>'+art+(silent && clip?'<small>原片无声，请看画面字幕。</small>':'')+clip+
+    '<details><summary>具体怎么做</summary><p><strong>怎么做</strong>　'+inlineReply(how)+'</p>'+
+    '<p><strong>看什么</strong>　'+inlineReply(watch)+'</p></details></section>'};
+}
+
 function formatReply(content) {
-  const lines = content.replace(/\r\n?/g,'\n').split('\n');
+  let lines = content.replace(/\r\n?/g,'\n').split('\n');
   const blocks = [];
+  const book=content.startsWith('成长手册 · ');
   const guide=/^(?:成长手册|亲子时光) · [^\n]+ · 早教指南$/.test(lines[0]);
+  // Old conversations retain their original text and figure IDs in storage.
+  if (book) lines=lines.filter(l=>!/^> (?:据《|.*参考\s+.*第\d+页)/.test(l))
+    .map(l=>l.replace(/（第\d+页）/g,'').replace('### 配套参考','### 配套示范'));
+  if (book || guide) lines[0]=lines[0].replace(/^(成长手册|亲子时光) · /,'');
   const sections=guide?lines.filter(l=>l.startsWith('### ')).map(l=>l.slice(4).split(' · ')[0]):[];
   const cells = line => line.trim().replace(/^\||\|$/g,'').split('|').map(s => s.trim());
   const listItem = /^(\s*)([-*+•]|\d{1,3}[.、)])\s+(.+)$/;
@@ -762,13 +801,12 @@ function formatReply(content) {
       blocks.push('<nav class="guide-jumps" aria-label="查看早教方向">'+sections.map((name,index)=>
         '<button type="button" data-section="'+index+'">'+escapeHtml(name)+'</button>').join('')+'</nav>');
     }
-    const figure=content.startsWith('成长手册 · ') && line.match(/^书中插图 ([1-9]\d{0,2})-([1-9]) · (.{1,50})$/);
-    if (figure) {
-      const [,page,num,title]=figure;
-      blocks.push('<figure class="book-art"><button data-figure="'+page+'-'+num+'" data-title="'+escapeHtml(title)+'" aria-label="查看'+escapeHtml(title)+'插图" aria-expanded="false">正在加载插图…</button><figcaption>'+escapeHtml(title)+' · 第'+page+'页</figcaption></figure>');
-      i++;
-      continue;
+    if (guide && line.startsWith('### ')) {
+      const card=guideCard(lines,i,book);
+      if (card) { blocks.push(card.html); i=card.next; continue; }
     }
+    const figure=book && bookFigure(line);
+    if (figure) { blocks.push(figure); i++; continue; }
     const care=content.startsWith('育儿经验 · ') && line.match(/^经验配图 ([a-z]{2,16}) · (.{1,50})$/);
     if (care) {
       const title=escapeHtml(care[2]);
@@ -868,6 +906,7 @@ function renderMessages() {
   pauseLessons();
   const recordsById = new Map(state.records.map(r => [r.id,r]));
   const sleepByEvent = new Map(state.records.filter(r=>r.inferredWake).map(r=>[r.inferredWake.id,r]));
+  $('#quick-prompts')?.classList.toggle('hidden',state.messages.some(m=>m.role==='user'));
   const container = $('#messages');
   container.innerHTML = `
     <div class="welcome-block">
@@ -895,8 +934,10 @@ function renderMessages() {
   }
   library.previews(container);
   if (bookObserver) bookObserver.disconnect();
-  for (const button of $$('[data-figure]',container)) {
-    if (bookObserver) bookObserver.observe(button);
+  const figures=$$('[data-figure]',container);
+  const latestIllustrated=figures.at(-1)?.closest('.message');
+  for (const button of figures) {
+    if (bookObserver && !latestIllustrated.contains(button)) bookObserver.observe(button);
     else showBookFigure(button);
   }
   if (lessonObserver) {
@@ -962,7 +1003,7 @@ async function sendMessage(raw) {
   pushMessage('assistant','',{loading:true});
   try {
     const result = await request(babyPath()+'/agent',{
-      method:'POST', body:JSON.stringify(turn), signal:AbortSignal.timeout?.(55000),
+      method:'POST', body:JSON.stringify({...turn,submitted:true}), signal:AbortSignal.timeout?.(55000),
     });
     if (!readableReply(result?.reply) && !result?.record) throw new Error('没有收到有效回答，请再试一次');
     state.retryTurn = null;
@@ -1007,7 +1048,7 @@ function renderHomeRail() {
   } else if (lastFeed) {
     $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>上次喂养已记下</strong><p>${formatTime(lastFeed.startAt)} ${escapeHtml(recordDisplay(lastFeed).title)}。下次留意宝宝自己的饥饿信号，不需要只按钟点喂。</p>`;
   } else {
-    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>从第一条记录开始</strong><p>试着输入「刚才瓶喂 120 毫升」，小漪会自动整理时间和奶量。</p>`;
+    $('#gentle-reminder').innerHTML = `${icon('spark')}<strong>从第一条记录开始</strong><p>告诉小漪宝宝什么时候喝了多少奶，就能整理成一条记录。</p>`;
   }
 
   const recent = [...todayRecords()].sort((a, b) => b.startAt.localeCompare(a.startAt)).slice(0, 4).reverse();
@@ -1453,6 +1494,15 @@ function bindEvents() {
     }
   });
   $('#new-chat').onclick = () => selectThread();
+  $('#messages').addEventListener('toggle', event => {
+    const details=event.target;
+    if (!details.open || !details.matches('.guide-card details')) return;
+    const panel=$('#messages');
+    const bounds=details.getBoundingClientRect(), viewport=panel.getBoundingClientRect();
+    if (bounds.bottom>viewport.bottom) {
+      panel.scrollTop+=Math.min(bounds.bottom-viewport.bottom+12,Math.max(0,bounds.top-viewport.top-12));
+    }
+  },true);
   $('#messages').addEventListener('click', event => {
     const jump = event.target.closest('[data-section]');
     if (jump) {
@@ -1499,7 +1549,18 @@ function bindEvents() {
       sendMessage(event.target.value);
     }
   });
-  $$('#quick-prompts button').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
+  // Suggestions never submit, even if a cached page still contains old feeding examples.
+  for (const button of $$('#quick-prompts button')) {
+    if (!['现在适合跟宝宝玩什么早教游戏？','宝宝今天睡了多久'].includes(button.dataset.prompt)) {
+      button.remove();
+      continue;
+    }
+    button.addEventListener('click', () => {
+      if (state.sending || $('#chat-input').value.trim() || state.imageId) return toast('请先处理当前消息');
+      setChatInput(button.dataset.prompt);
+      $('#chat-input').focus();
+    });
+  }
   const shiftDay=delta=>showRecordDay(dayKey(addDays(new Date(state.selectedDate+'T12:00:00'),delta)));
   $('#previous-day').addEventListener('click',()=>shiftDay(-1));
   $('#next-day').addEventListener('click',()=>shiftDay(1));

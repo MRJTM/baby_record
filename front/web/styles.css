@@ -781,6 +781,18 @@ button:disabled { opacity:.55; cursor:wait; }
 .guide-jumps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
 .guide-jumps button { padding:9px 0; min-height:40px; border-radius:10px; border:1px solid #f3d8df; color:#a73454; background:#fff; font-size:14px; font-weight:600; }
 .guide-jumps button:active { background:#fce5ed; }
-.assistant .message-content:has(.guide-jumps) h3 { margin-top:1.05em; padding-top:.8em; border-top:1px solid #ecdde0; }
+.guide-card { background:#fff; border:1px solid #f1dfe4; border-radius:14px; padding:12px 12px 0; }
+.guide-card h3 { margin:0 0 4px; }
+.guide-card p { font-size:14px; line-height:1.65; }
+.assistant .guide-card .book-art { margin-top:8px; }
+.guide-card .book-art button[aria-expanded="false"] { height:155px; border:0; }
+.guide-card .lesson { margin-top:8px; background:#fcf6f8; border:0; border-radius:10px; }
+.guide-card .lesson-open { padding:7px; grid-template-columns:minmax(62px,28%) minmax(0,1fr); gap:2px 9px; }
+.guide-card details { margin-top:8px; border-top:1px solid #f5e6ea; }
+.guide-card summary { display:flex; justify-content:space-between; align-items:center; min-height:44px; color:#a73454; cursor:pointer; font-size:14px; font-weight:600; list-style:none; }
+.guide-card summary::-webkit-details-marker { display:none; }
+.guide-card summary::after { content:""; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:0 5px 4px; }
+.guide-card details[open] summary::after { transform:rotate(225deg); margin-bottom:-4px; }
+.guide-card details[open] { padding-bottom:12px; }
 .assistant .message-content:has(.guide-jumps) blockquote { background:transparent; border:0; padding:0; color:#816873; font-size:12px; }
 @media(max-width:360px) { .guide-jumps { grid-template-columns:repeat(2,minmax(0,1fr)); } }

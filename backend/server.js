@@ -275,6 +275,9 @@ export async function chat(session, babyId, body) {
     sleepUpdates:baby.records.filter(r=>r.type==='sleep' && r.id!==existing.recordId),
     records:existing.recordIds && baby.records.filter(r => existing.recordIds.includes(r.id)),
   };
+  // Pre-v42 clients sent these two canned examples on tap, without confirmation.
+  if (body.submitted!==true && ['12 点瓶喂 120 毫升','母乳喂养，从 10 点 50 到 11 点 20'].includes(text))
+    fail(400,'旧版快捷示例未发送。请刷新页面后输入实际喂养情况。');
   // Do not hold an open database transaction while waiting for the model.
   if (body.imageId && !baby.images.some(i=>i.id===body.imageId && i.enabled)) fail(404,'资料不可用，请重新选择');
   const result = await ask(baby,threadId,text,{now,imageId:body.imageId,tips:()=>session(readTips),book:month=>session(db=>readGuides(db,month)),lessons:month=>session(db=>readLessons(db,month)),library:()=>session(db=>readLibrary(db,babyId)),read:(start,end) => session(async db => {
