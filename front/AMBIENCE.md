@@ -5,6 +5,9 @@
 | 素材 | 原录音或音效 | 发布标记 |
 | --- | --- | --- |
 | 白噪声、低频白噪声 | [Whitenoisesound.ogg](https://commons.wikimedia.org/wiki/File:Whitenoisesound.ogg)，低频版本使用 480 Hz 低通 | 公有领域 |
+| 羊水轻嘘 | 将下方的轻声嘘嘘放慢，混入模拟子宫声前 10.58 秒，交叉淡化 | CC0 |
+| 溪流轻嘘 | 轻声嘘嘘搭配 [steaq 的溪流录音](https://freesound.org/people/steaq/sounds/548767/)，低通和循环处理 | CC0 |
+| 柔和吹风声 | [Breviceps 的吹风机录音](https://freesound.org/people/Breviceps/sounds/457028/)，只取 15.90 至 20.42 秒，降低高频并平滑衔接 | CC0 |
 | 轻声嘘嘘 | [akoecreative 的安抚嘘声](https://freesound.org/people/akoecreative/sounds/790619/)，取 4.40–12.67 秒以排除交谈和拍打声 | CC0 |
 | 模拟子宫声 | [blackatomproductions 的 inUteroTest](https://freesound.org/people/blackatomproductions/sounds/617259/)，取 1–33 秒 | CC0 |
 | 公园细雨 | [myLoop 的 Rain in Munich Westpark](https://freesound.org/people/myLoop/sounds/849800/)，取前 36 秒 | CC0 |
@@ -12,4 +15,4 @@
 
 数字音量不等于宝宝耳边声压。参考[美国儿科学会的环境噪声建议](https://www.healthychildren.org/English/safety-prevention/all-around/Pages/how-noise-affects-your-child.aspx)，页面提醒低音量、远离头部并短时播放。[Red Nose](https://rednose.org.au/safe-sleep-and-safer-pregnancy/newborn-to-1-year/can-white-noise-help-settle-your-baby/) 指出证据有限，先照顾喂养等实际需求。
 
-每段声音的使用场景和试播时长供家长参考，未验证特定声音的疗效。点击才播放，嘘声和模拟子宫声默认 3 分钟，其余默认 5 分钟。手动定时会覆盖建议，切走页面停止。仅收录可随应用分发的站内音频。界面以纯文本标注来源，原始链接仅保留在本文档供核验。
+每段声音的使用场景和试播时长供家长参考，未验证特定声音的疗效。点击才播放，安抚声分类默认 3 分钟，其余默认 5 分钟。手动定时会覆盖建议，切走页面停止。仅收录可随应用分发的站内音频。界面以纯文本标注来源，原始链接仅保留在本文档供核验。

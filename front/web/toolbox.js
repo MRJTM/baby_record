@@ -1,9 +1,12 @@
-// Shared media shelf. Only the six redistributable sounds are public assets.
+// Shared media shelf. Only the redistributable sounds are public assets.
 // Video URLs and the lesson catalogue live in the signed-in view only.
 const toolbox=(()=>{
   const groups={'大运动能力':'大动作','精细运动能力':'精细动作','沟通能力':'语言沟通','问题解决能力':'认知探索','社交能力':'社交互动'};
   // Short trial timers, not clinical recommendations.
   const tips={
+    lull:{minutes:3,when:'抱着哄睡，想让轻嘘声柔和一些时',why:'用模拟羊水声和心跳打底，间隔加入轻嘘声。先小声试，观察宝宝能否放松。'},
+    brook:{minutes:3,when:'宝宝喜欢水声，也习惯听你轻嘘时',why:'溪流声填补轻嘘之间的空隙。若水声让宝宝更兴奋，可以换成单独的轻嘘声。'},
+    dryer:{minutes:5,when:'宝宝喜欢持续的风声时',why:'用平稳的低沉风声淡化零星杂音。播放录音即可，不用打开真实的吹风机。'},
     shush:{minutes:3,when:'犯困、抱着还有点烦躁时',why:'一长一短的轻嘘声，配合轻拍，看看宝宝能否慢慢安静下来。'},
     womb:{minutes:3,when:'睡前喜欢听有节奏的声音时',why:'模拟心跳和低沉水声，给宝宝一个稳定的节奏。听着更兴奋就停。'},
     white:{minutes:5,when:'午睡时，外面偶尔有说话声',why:'均匀的沙沙声能让轻微杂音不那么突出。环境安静时可以不用。'},
@@ -12,12 +15,15 @@ const toolbox=(()=>{
     sea:{minutes:5,when:'睡前想从互动慢慢安静下来时',why:'跟着浪声的起伏放慢轻拍的节奏。宝宝安静后就可以关掉。'}
   };
   const sounds=[
-    ['shush','轻声嘘嘘','安抚声','人声轻嘘，短长交替','嘘声 妈妈 嘘嘘声 shh','akoecreative/790619','M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2'],
-    ['womb','模拟子宫声','安抚声','低沉水声与心跳','子宫内 胎内 母体 心音 心跳声','blackatomproductions/617259','M3 12h4l3-8 4 16 3-8h4'],
-    ['white','白噪声','环境噪声','均匀的沙沙声','白噪音 white noise','白噪声','M4 7h5m3 0h8M3 12h10m3 0h5M4 17h3m3 0h10'],
-    ['soft','低频白噪声','环境噪声','滤去高频，听感更柔和','白噪音 低频噪声 柔和','白噪声','M3 9q4-5 9 0t9 0M3 16q4-5 9 0t9 0'],
-    ['rain','公园细雨','自然声','细密的雨滴落在叶间','下雨声 小雨 雨声 雨天','myLoop/849800','M6 14a4 4 0 0 1 1-8 6 6 0 0 1 11 1 4 4 0 0 1 0 8H8M8 18l-1 2m6-2-1 2m6-2-1 2'],
-    ['sea','海边轻浪','自然声','轻缓的海水拍岸声','大海 海浪声 潮汐 海水 波浪','kkenny101/852826','M2 8q2 2 5 0t5 0 5 0 5 0M2 13q2 2 5 0t5 0 5 0 5 0M2 18q2 2 5 0t5 0 5 0 5 0']
+    ['lull','羊水轻嘘','安抚声','模拟羊水声、心跳和人声轻嘘','嘘嘘声 羊水声 心跳声 胎心 胎内 子宫 睡眠仪 新生儿','akoecreative、blackatomproductions','M12 21C8 17 2 14 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 6-6 9-10 13ZM6 12h3l2-3 2 6 2-3h3'],
+    ['brook','溪流轻嘘','安抚声','轻嘘声与流水声','嘘嘘声 流水声 小溪 水流声 溪水声','akoecreative、steaq','M2 15q2 2 5 0t5 0 5 0 5 0M2 20q2 2 5 0t5 0 5 0 5 0M8 7v2m4-6v8m4-5v3'],
+    ['shush','轻声嘘嘘','安抚声','人声轻嘘，短长交替','嘘声 妈妈 嘘嘘声 shh','akoecreative','M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2'],
+    ['womb','模拟子宫声','安抚声','低沉水声与心跳','子宫内 胎内 母体 心音 心跳声','blackatomproductions','M3 12h4l3-8 4 16 3-8h4'],
+    ['white','白噪声','环境噪声','均匀的沙沙声','白噪音 white noise','Wikimedia Commons','M4 7h5m3 0h8M3 12h10m3 0h5M4 17h3m3 0h10'],
+    ['soft','低频白噪声','环境噪声','滤去高频，听感更柔和','白噪音 低频噪声 柔和','Wikimedia Commons','M3 9q4-5 9 0t9 0M3 16q4-5 9 0t9 0'],
+    ['dryer','柔和吹风声','环境噪声','低沉的吹风机声','吹风机白噪音 吹风机声 吹风筒 风筒声 风声','Breviceps','M2 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M5 16h8a3 3 0 1 1-3 3'],
+    ['rain','公园细雨','自然声','细密的雨滴落在叶间','下雨声 小雨 雨声 雨天','myLoop','M6 14a4 4 0 0 1 1-8 6 6 0 0 1 11 1 4 4 0 0 1 0 8H8M8 18l-1 2m6-2-1 2m6-2-1 2'],
+    ['sea','海边轻浪','自然声','轻缓的海水拍岸声','大海 海浪声 潮汐 海水 波浪','kkenny101','M2 8q2 2 5 0t5 0 5 0 5 0M2 13q2 2 5 0t5 0 5 0 5 0M2 18q2 2 5 0t5 0 5 0 5 0']
   ].map(([id,title,group,note,tags,credit,path])=>({id,title,group,note,tags,credit,path,...tips[id]}));
   function soundCard(s){
     return '<button data-sound="'+s.id+'"><span class="sound-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+s.path+'"/></svg></span>'+
@@ -179,11 +185,8 @@ const toolbox=(()=>{
     if (!video) {
       results.innerHTML='<div class="sound-list">'+visible.map(soundCard).join('')+'</div>'+
         '<details class="sound-sources"><summary>声音来源与使用说明</summary>'+
-        '<p>所有声音均在应用内播放，已调整音量并处理循环衔接。低频白噪声由白噪声滤波得到，模拟子宫声为合成环境音。</p>'+
-        '<ul>'+sounds.filter(x=>x.id!=='soft').map(x=>{
-          const [name,n]=x.credit.split('/');
-          return '<li>'+x.title+' · '+(n?name+' · CC0':'Wikimedia Commons · 公有领域')+'</li>';
-        }).join('')+'</ul></details>';
+        '<p>所有声音均在应用内播放，已调整音量并处理循环衔接。低频白噪声由白噪声滤波得到，子宫和羊水声均为模拟音效。</p>'+
+        '<ul>'+sounds.map(x=>'<li>'+x.title+' · '+x.credit+(x.credit==='Wikimedia Commons'?' · 公有领域':' · CC0')+'</li>').join('')+'</ul></details>';
       updateAudio();
       return;
     }

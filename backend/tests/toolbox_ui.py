@@ -50,10 +50,13 @@ with sync_playwright() as pw:
         pg.locator('[data-dismiss]').tap()
         pg.locator('#tools-query').fill('午睡')
         expect(pg.locator('[data-sound="white"]')).to_be_visible()
+        for query,sid in [('羊水声','lull'),('流水声','brook'),('吹风机','dryer')]:
+            pg.locator('#tools-query').fill(query)
+            expect(pg.locator('[data-sound="'+sid+'"]')).to_be_visible()
         pg.locator('#tools-query').fill('子宫')
         expect(pg.locator('[data-sound="womb"]')).to_be_visible()
         pg.locator('#tools-query').fill('')
-        expect(pg.locator('[data-sound]')).to_have_count(6)
+        expect(pg.locator('[data-sound]')).to_have_count(9)
         expect(pg.locator('#view-toolbox a[href]')).to_have_count(0)
         expect(pg.locator('#tools-results')).not_to_contain_text('外部试听')
         pg.locator('.sound-sources summary').tap()
@@ -61,11 +64,11 @@ with sync_playwright() as pw:
         pg.locator('.sound-sources summary').tap()
         for tag in ('em','small','span'):
             notes=pg.locator('.sound-guide '+tag).all_text_contents()
-            assert len(notes)==6 and all(notes)
+            assert len(notes)==9 and all(notes)
         status=pg.locator('#sound-status')
         audio_requests=[]
         pg.on('request',lambda r:audio_requests.append(r.url) if '.mp3' in r.url else None)
-        for sid in ('rain','sea','soft'):
+        for sid in ('rain','sea','soft','lull','brook','dryer'):
             button=pg.locator('[data-sound="'+sid+'"]')
             button.tap()
             expect(button.locator('i')).to_have_text('Ⅱ')
@@ -89,10 +92,10 @@ with sync_playwright() as pw:
         pg.locator('#sound-toggle').tap()
         expect(status).to_contain_text('剩余')
         origin=pg.evaluate('location.origin')
-        assert set(audio_requests)=={origin+'/sound-'+sid+'.mp3' for sid in ('shush','womb','white','rain','sea','soft')}
+        assert set(audio_requests)=={origin+'/sound-'+sid+'.mp3' for sid in ('shush','womb','white','rain','sea','soft','lull','brook','dryer')}
         assert len(pg.context.pages)==1
         pg.locator('.bottom-nav [data-view=records]').tap()
         expect(status).to_have_text('定时关闭')
         assert not writes and not errors,(writes,errors)
         br.close()
-        print(browser.name,'PASS, single tap, retry, reference guard, scenario search, six same-origin sounds, no external links, audio tips, timers, pause and view transition')
+        print(browser.name,'PASS, single tap, retry, reference guard, scenario search, nine same-origin sounds, no external links, audio tips, timers, pause and view transition')
