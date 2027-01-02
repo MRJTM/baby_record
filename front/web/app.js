@@ -153,6 +153,7 @@ const write = (path, body, method='POST') => request(path,{ method, body:JSON.st
 const babyPath = () => '/babies/'+state.babyId;
 
 function gate(page) {
+  if (page) toolbox.stop();
   document.documentElement.classList.toggle('in-app',!page);
   $$('.gate-inner > section').forEach(section => section.classList.toggle('hidden', section.id !== page));
   $('#gate').classList.toggle('hidden', !page);
@@ -365,6 +366,7 @@ async function loadData(preferred = localStorage.getItem('baby_record_selected')
   }
 }
 function activateBaby(baby) {
+  toolbox.reset();
   library.reset(baby.images || []);
   Object.assign(state,{ babyId:baby.id, profile:baby.profile, morning:baby.morning, analysisDay:null, seenReport:null, reportClock:daily.beijing(), refreshDaily:false, turns:baby.turns, records:baby.records,
     selectedDate:dayKey(), followToday:true, filter:'all', recordHistory:false, revealId:null, growthMetric:null, growthWindow:null, messages:[], retryTurn:null });
@@ -539,11 +541,13 @@ async function removeRecord(id) {
 const VIEW_COPY = {
   agent: ['小漪助手', '一句话，记下宝宝的日常'],
   records: ['日常记录', '按日期查看、补记和修改宝宝的日常'],
+  toolbox: ['工具箱', '亲子课程与哄睡声音'],
   analytics: ['数据分析', '从连续记录里看见宝宝的节奏'],
 };
 
 function switchView(view) {
   if (!Object.hasOwn(VIEW_COPY,view)) view = 'agent';
+  if (state.view==='toolbox' && view!=='toolbox') toolbox.stop();
   state.view = view;
   document.body.classList.toggle('chat-open', view === 'agent');
   if (view !== 'agent') { pauseLessons(); $('#chat-input').blur(); }
@@ -561,6 +565,7 @@ function switchView(view) {
     if (state.refreshDaily) checkMorning(true);
   }
   if (view === 'records') renderRecords();
+  if (view === 'toolbox') toolbox.open();
 }
 
 /* ================= Agent 对话 ================= */
@@ -632,7 +637,7 @@ const lessonObserver=typeof IntersectionObserver!=='undefined' && new Intersecti
     lessonMedia(item.target).catch(()=>{});
   }
 });
-async function toggleLesson(button) {
+async function toggleLesson(button,full=false) {
   const box=button.nextElementSibling;
   if (button.getAttribute('aria-expanded')==='true') {
     box.querySelector('video')?.pause();
@@ -673,12 +678,13 @@ async function toggleLesson(button) {
       seek.append(item);
     });
     box.replaceChildren(video,seek);
-    video.src=data.video+'#t='+data.start;
+    const start=full?0:data.start;
+    video.src=data.video+'#t='+start;
     // Safari may require a second tap on its native control after an async fetch.
     video.onloadedmetadata=()=>{
-      if (video.currentTime<1 && data.start<video.duration) video.currentTime=data.start;
+      if (video.currentTime<1 && start<video.duration) video.currentTime=start;
     };
-    if (state.view==='agent' && !document.hidden) {
+    if (state.view===(full?'toolbox':'agent') && !document.hidden) {
       button.scrollIntoView({block:'nearest'});
       box.scrollIntoView({block:'nearest'});
       video.play().catch(()=>{});
@@ -1470,6 +1476,7 @@ async function checkMorning(force=false) {
 }
 function bindEvents() {
   diary.bind();
+  toolbox.bind();
   document.addEventListener('visibilitychange',()=>{if (!document.hidden) checkMorning(true);});
   $$('[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
   document.addEventListener('click', (event) => {

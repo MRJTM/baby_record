@@ -1,0 +1,282 @@
+// Shared media shelf. Only the six redistributable sounds are public assets.
+// Video URLs and the lesson catalogue live in the signed-in view only.
+const toolbox=(()=>{
+  const groups={'大运动能力':'大动作','精细运动能力':'精细动作','沟通能力':'语言沟通','问题解决能力':'认知探索','社交能力':'社交互动'};
+  const white='https://commons.wikimedia.org/wiki/File:Whitenoisesound.ogg';
+  const sounds=[
+    ['shush','轻声嘘嘘','安抚声','人声轻嘘，短长交替','嘘声 妈妈 嘘嘘声 shh','akoecreative/790619','M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2'],
+    ['womb','模拟子宫声','安抚声','低沉水声与心跳','子宫内 胎内 母体 心音 心跳声','blackatomproductions/617259','M3 12h4l3-8 4 16 3-8h4'],
+    ['white','白噪声','环境噪声','均匀的沙沙声','白噪音 white noise','白噪声','M4 7h5m3 0h8M3 12h10m3 0h5M4 17h3m3 0h10'],
+    ['soft','低频白噪声','环境噪声','滤去高频，听感更柔和','白噪音 低频噪声 柔和','白噪声','M3 9q4-5 9 0t9 0M3 16q4-5 9 0t9 0'],
+    ['rain','公园细雨','自然声','细密的雨滴落在叶间','下雨声 小雨 雨声 雨天','myLoop/849800','M6 14a4 4 0 0 1 1-8 6 6 0 0 1 11 1 4 4 0 0 1 0 8H8M8 18l-1 2m6-2-1 2m6-2-1 2'],
+    ['sea','海边轻浪','自然声','轻缓的海水拍岸声','大海 海浪声 潮汐 海水 波浪','kkenny101/852826','M2 8q2 2 5 0t5 0 5 0 5 0M2 13q2 2 5 0t5 0 5 0 5 0M2 18q2 2 5 0t5 0 5 0 5 0']
+  ].map(([id,title,group,note,tags,credit,path])=>({id,title,group,note,tags,credit,path}));
+  const size=12;
+  let mode='video',age='',group='',page=0,lessons=null,failed=false,session=0,loading=false;
+  let searchTimer, coverController, loadingSound, context, current, duration=10, ticker;
+  const dialog=()=>$('#tool-video');
+  const escape=val=>escapeHtml(String(val??''));
+  const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[ ·，。、~～—–-]/g,'');
+  function index(item) {
+    const {title,skill,terms,min,max,action,observe,id}=item;
+    const ages=Array.from({length:max-min+1},(_,i)=>[i+min+'月',i+min+'个月','零一二三四五六'[i+min]+'月']).flat();
+    const keywords=[title,skill,groups[skill],...terms,action,observe,...ages,min?'4～6月':'0～3月 新生儿',
+      id,'第'+(+id-(min?400:0))+'课',item.caution?'家长查阅':'互动教学',item.silent?'静音 无声':''];
+    const text=keywords.join(' ');
+    if (/练趴|趴趴|俯卧/.test(text)) keywords.push('抬头 趴卧');
+    return {...item,group:groups[skill]||skill,search:fold(keywords.join(' '))};
+  }
+  function setPage(next) {
+    page=next;
+    $('#view-toolbox').scrollTop=0;
+    render();
+  }
+  function closeVideo(){
+    const box=dialog();
+    if (box.open) box.close();
+    box.querySelector('video')?.pause();
+    box.replaceChildren();
+  }
+  function showVideo(item){
+    closeVideo();
+    const box=dialog();
+    const info=item.caution?'<p class="tool-warning"><b>仅供家长查阅 · 请勿跟做</b>'+escape(item.caution)+'</p>':'';
+    box.innerHTML='<header><b>'+item.min+'～'+item.max+' 个月 · '+escape(item.group)+'</b><button aria-label="关闭课程" data-dismiss>×</button></header>'+
+      info+'<div class="lesson"><button class="lesson-open" data-lesson="'+item.id+'" aria-expanded="false">'+
+      '<span><i>▶</i></span><b>'+escape(item.title)+'</b><small>'+(item.silent?'无声课程 · ':'')+'播放完整视频</small></button><div class="lesson-media" aria-live="polite"></div></div>'+
+      (item.action?'<p><b>'+(item.caution?'替代玩法':'一起试试')+'</b>'+escape(item.action)+'</p>':'')+
+      (item.observe?'<p><b>观察宝宝</b>'+escape(item.observe)+'</p>':'');
+    box.showModal();
+    box.scrollTop=0;
+    if (!item.caution) toggleLesson(box.querySelector('[data-lesson]'),true);
+  }
+  const card=item=>'<button data-video="'+item.id+'"><span class="tool-cover"><i>▶</i>'+
+    (item.silent?'<em>无声</em>':'')+'</span><b>'+escape(item.title)+'</b><small>'+item.min+'～'+item.max+' 个月 · '+escape(item.group)+'</small>'+
+    (item.caution?'<small class="for-parent">家长查阅</small>':'')+'</button>';
+  async function covers(items) {
+    if (!items.length) return;
+    const controller=coverController=new AbortController();
+    try {
+      const urls=await request('/lessons/covers?ids='+items.map(x=>x.id).join(','),{signal:controller.signal});
+      if (controller.signal.aborted) return;
+      for(const item of items) {
+        const frame=$('[data-video="'+item.id+'"] .tool-cover');
+        if (!frame || !urls[item.id]) continue;
+        const img=new Image();
+        img.alt='';
+        img.loading='lazy';
+        img.onerror=()=>img.remove();
+        img.src=urls[item.id];
+        frame.prepend(img);
+      }
+    } catch { /* A missing thumbnail does not prevent opening a course. */ }
+  }
+  function render(auto=false) {
+    coverController?.abort();
+    const words=$('#tools-query').value.trim().split(/\s+/).map(fold).filter(Boolean);
+    const hits=s=>words.every(w=>s.includes(w));
+    const clips=(lessons||[]).filter(x=>hits(x.search));
+    const tracks=sounds.filter(x=>hits(fold([x.title,x.group,x.tags,x.note,'哄睡音频 助眠 声音'].join(' '))));
+    if (auto && words.length && (mode==='video'?!clips.length && tracks.length:!tracks.length && clips.length)) {
+      mode=mode==='video'?'sound':'video'; group=''; age=''; page=0;
+    }
+    const video=mode==='video';
+    if (video && current) stopAudio();
+    for(const tab of $$('.tools-mode button')) {
+      const isVideo=tab.dataset.mode==='video';
+      tab.setAttribute('aria-pressed',String(isVideo===video));
+      tab.querySelector('span').textContent=isVideo?(lessons?clips.length:''):tracks.length;
+    }
+    const visible=(video?clips:tracks).filter(x=>(!group || x.group===group) && (!age || x.min===Number(age)));
+    const filters=video?Object.values(groups):[...new Set(sounds.map(x=>x.group))];
+    const chip=(type,val,label,selected)=>'<button data-'+type+'="'+val+'" aria-pressed="'+(selected===val)+'">'+label+'</button>';
+    $('#tools-filters').innerHTML=(video?'<div class="age-tabs">'+[['','全部月龄'],['0','0～3 个月'],['4','4～6 个月']].map(([v,t])=>chip('age',v,t,age)).join('')+'</div>':'')+
+      '<div class="tool-types '+(video?'':'sound-types')+'">'+['',...filters].map(g=>chip('group',g,g||'全部',group)).join('')+'</div>';
+    $('#tools-audio').hidden=video;
+    const results=$('#tools-results');
+    if (video && !lessons) {
+      results.innerHTML=failed?'<button data-reload class="tool-empty">暂时没能加载课程，点此重试</button>':'<p class="tool-empty">正在加载课程…</p>';
+      return;
+    }
+    if (!visible.length) {
+      results.innerHTML='<p class="tool-empty">没有找到相关'+(video?'课程':'声音')+'<button data-clear>清除搜索和筛选</button></p>';
+      return;
+    }
+    if (!video) {
+      results.innerHTML='<div class="sound-list">'+visible.map(s=>'<button data-sound="'+s.id+'"><span class="sound-icon"><svg viewBox="0 0 24 24"><path d="'+s.path+'"/></svg></span><span><b>'+s.title+'</b><small>'+s.note+'</small></span><i>▶</i></button>').join('')+'</div>'+
+        '<details class="sound-sources"><summary>声音来源与使用说明</summary><p>节选、调节音量并处理循环。低频版本由白噪声滤波得到。模拟子宫声为合成环境音。</p>'+
+        sounds.filter(x=>x.id!=='soft').map(x=>{
+          const [name,n]=x.credit.split('/');
+          const link=n?'https://freesound.org/people/'+name+'/sounds/'+n+'/':white;
+          return '<a target="_blank" rel="noopener noreferrer" href="'+link+'">'+x.title+' · '+(n?name+' · CC0':'Wikimedia Commons · 公有领域')+' ↗</a>';
+        }).join('')+'<a target="_blank" rel="noopener noreferrer" href="https://www.healthychildren.org/English/safety-prevention/all-around/Pages/how-noise-affects-your-child.aspx">美国儿科学会 · 声音使用建议 ↗</a></details>';
+      updateAudio();
+      return;
+    }
+    const pages=Math.ceil(visible.length/size);
+    page=Math.min(page,pages-1);
+    const slice=visible.slice(page*size,page*size+size);
+    results.innerHTML='<div class="tools-count"><b>'+escape(group||'全部课程')+' · '+visible.length+' 节</b><span>第 '+(page+1)+' / '+pages+' 页</span></div>'+
+      '<div class="tool-grid">'+slice.map(card).join('')+'</div>'+
+      (pages>1?'<div class="tool-pages"><button data-step="-1" '+(!page?'disabled':'')+'>上一页</button><select aria-label="课程页码">'+Array.from({length:pages},(_,i)=>'<option value="'+i+'" '+(i===page?'selected':'')+'>第 '+(i+1)+' 页</option>').join('')+'</select><button data-step="1" '+(page+1===pages?'disabled':'')+'>下一页</button></div>':'');
+    covers(slice);
+  }
+  async function open(){
+    if (lessons || loading) { render(); return; }
+    const generation=session;
+    loading=true; failed=false; render();
+    try {
+      const data=await request('/lessons',{signal:AbortSignal.timeout?.(20000)});
+      if (session===generation) lessons=data.map(index);
+    } catch { if (session===generation) failed=true; }
+    finally {
+      if (session===generation) {
+        loading=false;
+        if (state.view==='toolbox') render(true);
+      }
+    }
+  }
+  function updateAudio(){
+    const remaining=current?.until?Math.max(0,Math.ceil((current.until-Date.now())/1000)):current?.remaining;
+    const time=remaining!=null?pad(Math.floor(remaining/60))+':'+pad(remaining%60):'';
+    const active=current?.until;
+    const name=current?.sound.title;
+    $('#sound-status').textContent=current?name+' · '+(loadingSound?'加载中…':(active?'剩余 ':'已暂停 ')+time):'定时关闭';
+    $('#sound-toggle').hidden=!current || Boolean(loadingSound);
+    $('#sound-toggle').textContent=active?'暂停':'继续';
+    $('#sound-stop').hidden=!current;
+    for(const button of $$('[data-sound]')){
+      const selected=current?.sound.id===button.dataset.sound;
+      button.setAttribute('aria-pressed',String(selected));
+      button.querySelector('i').textContent=selected && loadingSound?'…':selected && active?'Ⅱ':'▶';
+    }
+  }
+  function stopAudio(pause=false) {
+    clearInterval(ticker);
+    loadingSound?.abort();
+    loadingSound=null;
+    if (current) {
+      const left=current.until?Math.ceil((current.until-Date.now())/1000):0;
+      current.node?.stop();
+      current=pause && left>0?{sound:current.sound,buffer:current.buffer,remaining:left}:null;
+    }
+    if (context) { context.close().catch(()=>{}); context=null; }
+    updateAudio();
+  }
+  function schedule(){
+    const item=current;
+    const now=context.currentTime, end=now+item.remaining;
+    item.until=Date.now()+item.remaining*1000;
+    // Audio-clock stop remains in force even if a browser throttles JS timers.
+    const level=item.level.gain;
+    level.cancelScheduledValues(now);
+    level.setValueAtTime(level.value,now);
+    level.linearRampToValueAtTime(.8,now+Math.min(.6,item.remaining/4));
+    level.setValueAtTime(.8,end-Math.min(2,item.remaining/3));
+    level.linearRampToValueAtTime(0,end);
+    item.node.stop(end);
+    updateAudio();
+  }
+  async function playSound(sound){
+    const prev=current;
+    if (prev?.sound===sound && (prev.until||loadingSound)) {stopAudio(true);return;}
+    stopAudio();
+    const item=current=prev?.sound===sound?prev:{sound,remaining:duration*60};
+    const controller=loadingSound=new AbortController();
+    const timeout=setTimeout(()=>{
+      if (current===item && loadingSound===controller) { stopAudio(); toast('声音加载超时，请重试'); }
+    },20000);
+    updateAudio();
+    try {
+      const ctx=context=new AudioContext();
+      const resumed=ctx.resume();
+      const data=item.buffer || (async()=>{
+        const res=await fetch('/sound-'+sound.id+'.mp3',{signal:controller.signal});
+        if (!res.ok) throw Error('load');
+        return ctx.decodeAudioData(await res.arrayBuffer());
+      })();
+      const [,buffer]=await Promise.all([resumed,data]);
+      if (current!==item || controller.signal.aborted || document.hidden) return;
+      loadingSound=null;
+      item.buffer=buffer;
+      item.level=ctx.createGain();
+      item.level.gain.value=0;
+      item.node=ctx.createBufferSource();
+      item.node.loop=true;
+      item.node.buffer=buffer;
+      item.node.connect(item.level).connect(ctx.destination);
+      item.node.onended=()=>{if (current===item) stopAudio();};
+      item.node.start();
+      schedule();
+      ticker=setInterval(()=>{
+        if (Date.now()>=item.until) stopAudio();
+        else updateAudio();
+      },500);
+    } catch {
+      if (current===item && !controller.signal.aborted) {stopAudio();toast('声音加载失败，请点播放重试');}
+    } finally {clearTimeout(timeout);}
+  }
+  function stop(){
+    clearTimeout(searchTimer);
+    coverController?.abort();
+    closeVideo();
+    stopAudio();
+  }
+  function reset(){
+    stop();
+    session++;
+    lessons=null; loading=false; failed=false;
+    mode='video'; group=''; age=''; page=0;
+    $('#tools-query').value='';
+    $('#tools-results').replaceChildren();
+  }
+  function bind(){
+    $('#tools-audio').innerHTML='<div class="sound-control"><b id="sound-status">定时关闭</b><button id="sound-toggle" hidden></button><button id="sound-stop" hidden>停止</button>'+
+      '<select aria-label="定时关闭">'+[5,10,15,20].map(m=>'<option value="'+m+'" '+(duration===m?'selected':'')+'>'+m+' 分钟</option>').join('')+'</select></div>'+
+      '<p>请先调低音量，远离宝宝头部，短时播放。离开工具箱或锁屏时停止。</p>';
+    $('#tools-audio select').onchange=e=>{
+      duration=Number(e.target.value);
+      if (current) {
+        current.remaining=duration*60;
+        if (current.until) schedule();
+        else updateAudio();
+      }
+    };
+    $('#sound-stop').onclick=()=>stopAudio();
+    $('#sound-toggle').onclick=()=>{if (current) playSound(current.sound);};
+    $('#tools-query').addEventListener('input',()=>{
+      group=''; age=''; page=0;
+      clearTimeout(searchTimer);
+      searchTimer=setTimeout(()=>{ $('#view-toolbox').scrollTop=0; render(true); },180);
+    });
+    $('#tools-query').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur();});
+    $('#tools-results').addEventListener('change',e=>{if(e.target.tagName==='SELECT') setPage(Number(e.target.value));});
+    $('#view-toolbox').addEventListener('click',e=>{
+      const button=e.target.closest('button');
+      if (!button) return;
+      const d=button.dataset;
+      if (d.video) return showVideo(lessons.find(x=>x.id===d.video));
+      if (d.sound) return playSound(sounds.find(x=>x.id===d.sound));
+      if ('reload' in d) return open();
+      if ('step' in d) return setPage(page+Number(d.step));
+      if ('clear' in d) { $('#tools-query').value=''; group=''; age=''; }
+      else if (d.mode) {
+        if (d.mode!==mode) stopAudio();
+        mode=d.mode; group=''; age='';
+      } else if ('age' in d) age=d.age;
+      else if ('group' in d) group=d.group;
+      else return;
+      clearTimeout(searchTimer);
+      setPage(0);
+    });
+    dialog().onclick=e=>{
+      if(e.target.closest('[data-dismiss]')) return closeVideo();
+      const target=e.target.closest('[data-lesson]');
+      if (target) toggleLesson(target,true);
+    };
+    dialog().addEventListener('cancel',e=>{e.preventDefault();closeVideo();});
+    document.addEventListener('visibilitychange',()=>{if (document.hidden && current) stopAudio();});
+    window.addEventListener('pagehide',()=>{if(current)stopAudio();});
+  }
+  return {open,bind,stop,reset};
+})();

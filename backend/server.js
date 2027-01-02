@@ -1,8 +1,8 @@
 import { asleepDuringFeed, preserveSleepEdit, syncSleep } from './sleep.js';
 import { readTips } from './care.js';
 import { readGuides } from './book.js';
-import { readLessons } from './lessons.js';
-import { playback } from './playback.js';
+import { readLessons, browseLessons } from './lessons.js';
+import { playback, lessonCovers } from './playback.js';
 import { validVaccineName, vaccineDetails } from './vaccine.js';
 import { journalTypes, legacyJournal } from './journal.js';
 import { webSource } from '../deploy/web-files.mjs';
@@ -120,6 +120,7 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
+  '.mp3': 'audio/mpeg',
   '.webp': 'image/webp',
 };
 
@@ -378,6 +379,12 @@ async function api(req,res,url) {
     });
     if (!image) fail(404,'没有找到这张插图');
     return send(res,200,{webp:image.toString('base64')});
+  }
+  if (route==='/api/lessons' && method==='GET') return send(res,200,await session(browseLessons));
+  if (route==='/api/lessons/covers' && method==='GET') {
+    const covers=await lessonCovers(session,(url.searchParams.get('ids')||'').split(','));
+    if (!covers) fail(400,'课程编号无效');
+    return send(res,200,covers);
   }
   const lesson=route.match(/^\/api\/lessons\/(\d{3})$/);
   if (lesson && method==='GET') {

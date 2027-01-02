@@ -1,0 +1,50 @@
+"""Touch interactions with an intercepted session, real audio decoding and a fast clock."""
+import os
+from playwright.sync_api import sync_playwright,expect
+with sync_playwright() as pw:
+    for browser in (pw.webkit,pw.chromium):
+        br=browser.launch(headless=True,**({'channel':'chrome'} if browser==pw.chromium else {}))
+        pg=br.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,service_workers='block')
+        pg.set_default_timeout(8500)
+        pg.clock.install()
+        errors=[]
+        writes=[]
+        pg.on('pageerror',lambda e:errors.append(str(e)))
+        pg.on('request',lambda r:writes.append(r.method) if r.method=='POST' else None)
+        baby=dict(id='b',profile=dict(name='测试',birthDate='2026-12-01'),records=[],turns=[])
+        pg.route('**/api/session*',lambda r:r.fulfill(json=dict(current=baby,user=dict(id='u',username='test'),babies=[baby])))
+        rows=[dict(id='043',title='趴趴时间',terms=['练趴'],min=0,max=3,skill='大运动能力'),
+              dict(id='412',title='纸的世界',terms=[],min=4,max=6,skill='精细运动能力',caution='纸张易撕碎')]
+        pg.route('**/api/lessons',lambda r:r.fulfill(json=rows))
+        pg.route('**/api/lessons/covers*',lambda r:r.fulfill(json={}))
+        pg.goto(os.environ.get('URL','http://127.0.0.1:18842/')+'#toolbox')
+        expect(pg.locator('[data-video]')).to_have_count(2)
+        pg.locator('[data-group="精细动作"]').tap()
+        expect(pg.locator('[data-video]')).to_have_count(1)
+        pg.locator('[data-video="412"]').tap()
+        expect(pg.locator('.tool-warning')).to_be_visible()
+        expect(pg.locator('video')).to_have_count(0)
+        pg.locator('[data-dismiss]').tap()
+        pg.locator('#tools-query').fill('抬头')
+        expect(pg.locator('[data-video="043"]')).to_be_visible()
+        pg.locator('#tools-query').fill('子宫')
+        expect(pg.locator('[data-sound="womb"]')).to_be_visible()
+        pg.locator('#tools-query').fill('')
+        expect(pg.locator('[data-sound]')).to_have_count(6)
+        pg.locator('[data-sound="white"]').tap()
+        status=pg.locator('#sound-status')
+        expect(status).to_contain_text('剩余')
+        pg.locator('#tools-audio select').select_option('5')
+        pg.clock.fast_forward(301000)
+        expect(status).to_have_text('定时关闭')
+        pg.locator('[data-sound="shush"]').tap()
+        expect(status).to_contain_text('剩余')
+        pg.locator('#sound-toggle').tap()
+        expect(status).to_contain_text('已暂停')
+        pg.locator('#sound-toggle').tap()
+        expect(status).to_contain_text('剩余')
+        pg.locator('.bottom-nav [data-view=records]').tap()
+        expect(status).to_have_text('定时关闭')
+        assert not writes and not errors,(writes,errors)
+        br.close()
+        print(browser.name,'PASS, search, reference guard, timer, pause and view transition')

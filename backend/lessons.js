@@ -226,3 +226,15 @@ export async function lessonAnswer({baby,thread,text,today,load,complete,mixed=f
     picked.length>1?'挑一个宝宝感兴趣的游戏就好。':'';
   return answer(intro+'\n\n'+why+'清醒、放松时再玩，转开脸或烦躁就停。视频给大人看。\n\n'+blocks.join('\n\n'));
 }
+
+// Account-only browsing is broader than agent recommendations. Keep unreviewed
+// originals and explicit cautions distinguishable from interactive suggestions.
+export async function browseLessons(db) {
+  const rows=await readLessons(db);
+  return rows.map(({lesson_no:id,title,skill,guide:g,cues,min_month:min,max_month:max})=>({
+    id,title,skill,min,max,
+    terms:[...new Set([g?.focus,...(g?.terms || []),...cues.flatMap(c=>c.words||[])].filter(x=>typeof x==='string' && x))],
+    caution:g?.reference || (!g?'本节是家长查阅原片，尚未核对具体玩法，请勿直接跟做。':''),
+    action:g?.action || '',observe:g?.observe || '',silent:Boolean(g?.silent)
+  }));
+}

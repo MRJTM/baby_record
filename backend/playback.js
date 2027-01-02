@@ -25,3 +25,23 @@ export async function playback(session,n,clientFor=getClient) {
   const frames=await Promise.all(data.cues.map(async (cue,i)=>({at:cue.at,image:await url('assets/'+n+'-'+(i+1)+'.webp')})));
   return {video:await url('videos/'+n+'.mp4'),start:data.guide?.at ?? frames[0].at,frames};
 }
+
+// Sign a single representative frame per visible card. A search never
+// receives a video URL, and the caller cannot choose a bucket or object path.
+export async function lessonCovers(session,ids,clientFor=getClient) {
+  if (!ids.length || ids.length>12 || ids.some(id=>!/^\d{3}$/.test(id))) return null;
+  const rows=await session(async db=>(await db.query(`
+    select collection,lesson_no,cues,guide->>'at' as focus from baby_record.lesson_index
+    where collection in ($1,$2) and lesson_no=any($3::text[]) and ready`,
+    [collection,olderCollection,ids])).rows);
+  const client=await clientFor();
+  const covers=await Promise.all(rows.filter(r=>r.cues.length).map(async row=>{
+    const {cues,lesson_no:id}=row;
+    const target=row.focus==null?cues[Math.floor(cues.length/2)].at:Number(row.focus);
+    const i=cues.reduce((best,cue,n)=>Math.abs(cue.at-target)<Math.abs(cues[best].at-target)?n:best,0);
+    const root=row.collection===olderCollection?'youzao/4-6m/v1/':'youzao/0-3m/v1/';
+    const key=root+'assets/'+id+'-'+(i+1)+'.webp';
+    return [id,(await client.presign(new GetObject({bucket,key}),{expiresInSeconds:ttl})).url];
+  }));
+  return Object.fromEntries(covers);
+}
