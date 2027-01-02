@@ -12,4 +12,4 @@
 
 数字音量不等于宝宝耳边声压。参考[美国儿科学会的环境噪声建议](https://www.healthychildren.org/English/safety-prevention/all-around/Pages/how-noise-affects-your-child.aspx)，页面提醒低音量、远离头部并短时播放。[Red Nose](https://rednose.org.au/safe-sleep-and-safer-pregnancy/newborn-to-1-year/can-white-noise-help-settle-your-baby/) 指出证据有限，先照顾喂养等实际需求。
 
-每段声音的使用场景和试播时长供家长参考，未验证特定声音的疗效。点击才播放，嘘声和模拟子宫声默认 3 分钟，其余默认 5 分钟。手动定时会覆盖建议，切走页面停止。Apple Music 和 myNoise 仅链接至原站，不转存音频，离开前停止本地声音。
+每段声音的使用场景和试播时长供家长参考，未验证特定声音的疗效。点击才播放，嘘声和模拟子宫声默认 3 分钟，其余默认 5 分钟。手动定时会覆盖建议，切走页面停止。仅收录可随应用分发的站内音频。界面以纯文本标注来源，原始链接仅保留在本文档供核验。

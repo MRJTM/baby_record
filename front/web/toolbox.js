@@ -2,7 +2,6 @@
 // Video URLs and the lesson catalogue live in the signed-in view only.
 const toolbox=(()=>{
   const groups={'大运动能力':'大动作','精细运动能力':'精细动作','沟通能力':'语言沟通','问题解决能力':'认知探索','社交能力':'社交互动'};
-  const white='https://commons.wikimedia.org/wiki/File:Whitenoisesound.ogg';
   // Short trial timers, not clinical recommendations.
   const tips={
     shush:{minutes:3,when:'犯困、抱着还有点烦躁时',why:'一长一短的轻嘘声，配合轻拍，看看宝宝能否慢慢安静下来。'},
@@ -179,16 +178,12 @@ const toolbox=(()=>{
     }
     if (!video) {
       results.innerHTML='<div class="sound-list">'+visible.map(soundCard).join('')+'</div>'+
-        '<details class="sound-sources"><summary>更多婴儿安抚音频 · 外部试听</summary>'+
-        '<p>打开后请先调低音量。外部播放不受本页定时控制。</p>'+
-        '<a target="_blank" rel="noopener noreferrer" href="https://music.apple.com/cn/album/happiest-baby-super-soothing-white-noise-loopable/1536718409">儿科医生 Harvey Karp 的白噪声专辑 · Apple Music，完整播放可能需要订阅 ↗</a>'+
-        '<a target="_blank" rel="noopener noreferrer" href="https://mynoise.net/NoiseMachines/inUteroSoundGenerator.php">myNoise 模拟子宫声 · 可调节心跳和呼吸声 ↗</a></details>'+
-        '<details class="sound-sources"><summary>声音来源与使用说明</summary><p>节选、调节音量并处理循环。低频版本由白噪声滤波得到。模拟子宫声为合成环境音。</p>'+
-        sounds.filter(x=>x.id!=='soft').map(x=>{
+        '<details class="sound-sources"><summary>声音来源与使用说明</summary>'+
+        '<p>所有声音均在应用内播放，已调整音量并处理循环衔接。低频白噪声由白噪声滤波得到，模拟子宫声为合成环境音。</p>'+
+        '<ul>'+sounds.filter(x=>x.id!=='soft').map(x=>{
           const [name,n]=x.credit.split('/');
-          const link=n?'https://freesound.org/people/'+name+'/sounds/'+n+'/':white;
-          return '<a target="_blank" rel="noopener noreferrer" href="'+link+'">'+x.title+' · '+(n?name+' · CC0':'Wikimedia Commons · 公有领域')+' ↗</a>';
-        }).join('')+'<a target="_blank" rel="noopener noreferrer" href="https://www.healthychildren.org/English/safety-prevention/all-around/Pages/how-noise-affects-your-child.aspx">美国儿科学会 · 声音使用建议 ↗</a></details>';
+          return '<li>'+x.title+' · '+(n?name+' · CC0':'Wikimedia Commons · 公有领域')+'</li>';
+        }).join('')+'</ul></details>';
       updateAudio();
       return;
     }
@@ -333,7 +328,6 @@ const toolbox=(()=>{
     $('#tools-query').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur();});
     $('#tools-results').addEventListener('change',e=>{if(e.target.tagName==='SELECT') setPage(Number(e.target.value));});
     $('#view-toolbox').addEventListener('click',e=>{
-      if (e.target.closest('.sound-sources a')) stopAudio();
       const button=e.target.closest('button');
       if (!button) return;
       const d=button.dataset;

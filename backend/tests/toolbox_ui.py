@@ -54,10 +54,21 @@ with sync_playwright() as pw:
         expect(pg.locator('[data-sound="womb"]')).to_be_visible()
         pg.locator('#tools-query').fill('')
         expect(pg.locator('[data-sound]')).to_have_count(6)
+        expect(pg.locator('#view-toolbox a[href]')).to_have_count(0)
+        expect(pg.locator('#tools-results')).not_to_contain_text('外部试听')
+        pg.locator('.sound-sources summary').tap()
+        expect(pg.locator('.sound-sources')).to_contain_text('CC0')
+        pg.locator('.sound-sources summary').tap()
         for tag in ('em','small','span'):
             notes=pg.locator('.sound-guide '+tag).all_text_contents()
             assert len(notes)==6 and all(notes)
         status=pg.locator('#sound-status')
+        audio_requests=[]
+        pg.on('request',lambda r:audio_requests.append(r.url) if '.mp3' in r.url else None)
+        for sid in ('rain','sea','soft'):
+            button=pg.locator('[data-sound="'+sid+'"]')
+            button.tap()
+            expect(button.locator('i')).to_have_text('Ⅱ')
         pg.locator('[data-sound="womb"]').tap()
         expect(status).to_contain_text('剩余')
         pg.clock.fast_forward(181000)
@@ -77,8 +88,11 @@ with sync_playwright() as pw:
         expect(status).to_contain_text('已暂停')
         pg.locator('#sound-toggle').tap()
         expect(status).to_contain_text('剩余')
+        origin=pg.evaluate('location.origin')
+        assert set(audio_requests)=={origin+'/sound-'+sid+'.mp3' for sid in ('shush','womb','white','rain','sea','soft')}
+        assert len(pg.context.pages)==1
         pg.locator('.bottom-nav [data-view=records]').tap()
         expect(status).to_have_text('定时关闭')
         assert not writes and not errors,(writes,errors)
         br.close()
-        print(browser.name,'PASS, single tap, retry, reference guard, scenario search, audio tips, default and custom timers, pause and view transition')
+        print(browser.name,'PASS, single tap, retry, reference guard, scenario search, six same-origin sounds, no external links, audio tips, timers, pause and view transition')

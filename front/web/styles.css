@@ -948,7 +948,7 @@ button:disabled { opacity:.55; cursor:wait; }
 [data-sound=white] .sound-icon,[data-sound=soft] .sound-icon { background:#efeaff; color:#7965ba; }
 [data-sound=rain] .sound-icon,[data-sound=sea] .sound-icon { background:#e0f5f0; color:#3b8576; }
 .sound-sources summary { padding:12px 2px; cursor:pointer; }
-.sound-sources a { display:block; padding:6px 0; text-decoration:underline; }
+.sound-sources ul { margin:8px 0; list-style:none; line-height:2; }
 @media(max-width:1050px) {
   .tools-page { padding:0 16px 26px; }
   .tool-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
