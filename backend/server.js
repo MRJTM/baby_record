@@ -380,7 +380,21 @@ async function api(req,res,url) {
     if (!image) fail(404,'没有找到这张插图');
     return send(res,200,{webp:image.toString('base64')});
   }
-  if (route==='/api/lessons' && method==='GET') return send(res,200,await session(browseLessons));
+  if (route==='/api/lessons' && method==='GET') {
+    if (url.searchParams.get('library')!=='1') return send(res,200,await session(browseLessons));
+    return send(res,200,await session(async db=>{
+      const lessons=await browseLessons(db);
+      const {rows}=await db.query('select id from baby_record.sound_clips');
+      return {lessons,sounds:rows.map(r=>r.id)};
+    }));
+  }
+  const sound=route.match(/^\/api\/sounds\/([a-z]{2,16})$/);
+  if (sound && method==='GET') {
+    const {rows}=await session(db=>db.query('select audio_mp3 from baby_record.sound_clips where id=$1',[sound[1]]));
+    if (!rows.length) fail(404,'没有找到这段音频');
+    res.writeHead(200,{'Content-Type':'audio/mpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+    return res.end(rows[0].audio_mp3);
+  }
   if (route==='/api/lessons/covers' && method==='GET') {
     const covers=await lessonCovers(session,(url.searchParams.get('ids')||'').split(','),undefined,url.searchParams.get('play')==='1');
     if (!covers) fail(400,'课程编号无效');

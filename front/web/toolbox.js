@@ -14,7 +14,12 @@ const toolbox=(()=>{
     rain:{minutes:5,when:'洗完澡、准备关灯时',why:'用细雨声作为固定的睡前信号，陪宝宝从玩耍过渡到休息。'},
     sea:{minutes:5,when:'睡前想从互动慢慢安静下来时',why:'跟着浪声的起伏放慢轻拍的节奏。宝宝安静后就可以关掉。'}
   };
-  const sounds=[
+  const familySounds=[
+    {id:'hush',title:'水声长嘘',tags:'1小时 嘘嘘声 长嘘 流水声 水泡声 自用分享',when:'宝宝习惯听你慢慢嘘气时',why:'长嘘声与轻轻的水泡声交替，适合抱着安抚时小声试听。',path:'M2 15q2 2 5 0t5 0 5 0 5 0M2 20q2 2 5 0t5 0 5 0 5 0M8 7v2m4-6v8m4-5v3'},
+    {id:'pulse',title:'心跳嘘声',tags:'白噪音纯音超长版 羊水声 心跳声 嘘嘘声 10分钟',when:'想试试比长嘘更有节奏的声音时',why:'短促的心跳声里穿插轻嘘。宝宝如果越听越兴奋，就停下来。',path:'M3 12h4l3-8 4 16 3-8h4'},
+    {id:'water',title:'羊水心跳',tags:'0-6个月 羊水声 心跳声 胎内 母体 白噪音',when:'宝宝对尖细的嘘声比较敏感时',why:'低沉的模拟羊水声里有规律的心跳声。用小音量试试宝宝是否喜欢。',path:'M2 8q2 2 5 0t5 0 5 0 5 0M2 13q2 2 5 0t5 0 5 0 5 0M2 18q2 2 5 0t5 0 5 0 5 0'}
+  ].map(s=>({...s,family:true,minutes:3,group:'安抚声',note:'小红书原声 白噪音',credit:'小红书原声节选'}));
+  const publicSounds=[
     ['lull','羊水轻嘘','安抚声','模拟羊水声、心跳和人声轻嘘','嘘嘘声 羊水声 心跳声 胎心 胎内 子宫 睡眠仪 新生儿','akoecreative、blackatomproductions','M12 21C8 17 2 14 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 6-6 9-10 13ZM6 12h3l2-3 2 6 2-3h3'],
     ['brook','溪流轻嘘','安抚声','轻嘘声与流水声','嘘嘘声 流水声 小溪 水流声 溪水声','akoecreative、steaq','M2 15q2 2 5 0t5 0 5 0 5 0M2 20q2 2 5 0t5 0 5 0 5 0M8 7v2m4-6v8m4-5v3'],
     ['shush','轻声嘘嘘','安抚声','人声轻嘘，短长交替','嘘声 妈妈 嘘嘘声 shh','akoecreative','M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2'],
@@ -25,10 +30,11 @@ const toolbox=(()=>{
     ['rain','公园细雨','自然声','细密的雨滴落在叶间','下雨声 小雨 雨声 雨天','myLoop','M6 14a4 4 0 0 1 1-8 6 6 0 0 1 11 1 4 4 0 0 1 0 8H8M8 18l-1 2m6-2-1 2m6-2-1 2'],
     ['sea','海边轻浪','自然声','轻缓的海水拍岸声','大海 海浪声 潮汐 海水 波浪','kkenny101','M2 8q2 2 5 0t5 0 5 0 5 0M2 13q2 2 5 0t5 0 5 0 5 0M2 18q2 2 5 0t5 0 5 0 5 0']
   ].map(([id,title,group,note,tags,credit,path])=>({id,title,group,note,tags,credit,path,...tips[id]}));
+  let sounds=publicSounds;
   function soundCard(s){
     return '<button data-sound="'+s.id+'"><span class="sound-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+s.path+'"/></svg></span>'+
       '<span class="sound-guide"><b>'+s.title+'<em>建议先试 '+s.minutes+' 分钟</em></b>'+
-      '<span>'+s.when+'</span><small>'+s.why+'</small></span><i aria-hidden="true">▶</i></button>';
+      '<span>'+(s.family?'<strong>原声节选</strong> ':'')+s.when+'</span><small>'+s.why+'</small></span><i aria-hidden="true">▶</i></button>';
   }
   const size=12;
   let mode='video',age='',group='',page=0,lessons=null,failed=false,session=0,loading=false;
@@ -186,7 +192,7 @@ const toolbox=(()=>{
       results.innerHTML='<div class="sound-list">'+visible.map(soundCard).join('')+'</div>'+
         '<details class="sound-sources"><summary>声音来源与使用说明</summary>'+
         '<p>所有声音均在应用内播放，已调整音量并处理循环衔接。低频白噪声由白噪声滤波得到，子宫和羊水声均为模拟音效。</p>'+
-        '<ul>'+sounds.map(x=>'<li>'+x.title+' · '+x.credit+(x.credit==='Wikimedia Commons'?' · 公有领域':' · CC0')+'</li>').join('')+'</ul></details>';
+        '<ul>'+sounds.map(x=>'<li>'+x.title+' · '+x.credit+(x.family?'':x.credit==='Wikimedia Commons'?' · 公有领域':' · CC0')+'</li>').join('')+'</ul></details>';
       updateAudio();
       return;
     }
@@ -203,8 +209,11 @@ const toolbox=(()=>{
     const generation=session;
     loading=true; failed=false; render();
     try {
-      const data=await request('/lessons',{signal:AbortSignal.timeout?.(20000)});
-      if (session===generation) lessons=data.map(index);
+      const data=await request('/lessons?library=1',{signal:AbortSignal.timeout?.(20000)});
+      if (session===generation) {
+        lessons=(data.lessons||data).map(index);
+        sounds=[...familySounds.filter(x=>data.sounds?.includes(x.id)),...publicSounds];
+      }
     } catch { if (session===generation) failed=true; }
     finally {
       if (session===generation) {
@@ -268,7 +277,10 @@ const toolbox=(()=>{
       const ctx=context=new AudioContext();
       const resumed=ctx.resume();
       const data=item.buffer || (async()=>{
-        const res=await fetch('/sound-'+sound.id+'.mp3',{signal:controller.signal});
+        const res=sound.family
+          ? await fetch('/api/sounds/'+sound.id,{signal:controller.signal,cache:'no-store',
+              headers:{'X-Baby-Client':'1','X-Baby-Account':state.user.id}})
+          : await fetch('/sound-'+sound.id+'.mp3',{signal:controller.signal});
         if (!res.ok) throw Error('load');
         return ctx.decodeAudioData(await res.arrayBuffer());
       })();
@@ -304,6 +316,7 @@ const toolbox=(()=>{
     duration=0;
     $('#tools-audio select').value='0';
     session++;
+    sounds=publicSounds;
     lessons=null; loading=false; failed=false;
     mode='video'; group=''; age=''; page=0;
     $('#tools-query').value='';

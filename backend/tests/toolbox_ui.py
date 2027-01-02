@@ -15,7 +15,8 @@ with sync_playwright() as pw:
         pg.route('**/api/session*',lambda r:r.fulfill(json=dict(current=baby,user=dict(id='u',username='test'),babies=[baby])))
         rows=[dict(id='043',title='趴趴时间',terms=['练趴'],min=0,max=3,skill='大运动能力'),
               dict(id='412',title='纸的世界',terms=[],min=4,max=6,skill='精细运动能力',caution='纸张易撕碎')]
-        pg.route('**/api/lessons',lambda r:r.fulfill(json=rows))
+        family=[]
+        pg.route('**/api/lessons?library=1',lambda r:r.fulfill(json=dict(lessons=rows,sounds=family)))
         pg.route('**/api/lessons/covers*',lambda r:r.fulfill(json={key:dict(cover='/icon-180.png',video='/demo.mp4') for key in ['043','412']}))
         pg.route('**/api/lessons/043',lambda r:r.fulfill(json=dict(video='/demo.mp4',frames=[dict(at=2,image='/icon-180.png')])))
         pg.route('**/api/lessons/412',lambda r:r.fulfill(json=dict(video='/demo.mp4',frames=[])))
@@ -57,6 +58,7 @@ with sync_playwright() as pw:
         expect(pg.locator('[data-sound="womb"]')).to_be_visible()
         pg.locator('#tools-query').fill('')
         expect(pg.locator('[data-sound]')).to_have_count(9)
+        expect(pg.locator('[data-sound="hush"]')).to_have_count(0)
         expect(pg.locator('#view-toolbox a[href]')).to_have_count(0)
         expect(pg.locator('#tools-results')).not_to_contain_text('外部试听')
         pg.locator('.sound-sources summary').tap()
@@ -96,6 +98,14 @@ with sync_playwright() as pw:
         assert len(pg.context.pages)==1
         pg.locator('.bottom-nav [data-view=records]').tap()
         expect(status).to_have_text('定时关闭')
+        family.extend(['pulse','water','hush'])
+        pg.goto(os.environ.get('URL','http://127.0.0.1:18842/')+'#toolbox')
+        pg.reload()
+        pg.locator('#tools-query').fill('小红书')
+        expect(pg.locator('[data-sound]')).to_have_count(3)
+        expect(pg.locator('.sound-guide strong')).to_have_count(3)
+        expect(pg.locator('#view-toolbox a[href]')).to_have_count(0)
+        assert 'CC0' not in pg.locator('.sound-sources li').first.text_content()
         assert not writes and not errors,(writes,errors)
         br.close()
-        print(browser.name,'PASS, single tap, retry, reference guard, scenario search, nine same-origin sounds, no external links, audio tips, timers, pause and view transition')
+        print(browser.name,'PASS, single tap, retry, reference guard, search, nine public and three family sounds, no external links, audio tips, timers, pause and view transition')

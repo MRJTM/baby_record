@@ -54,4 +54,5 @@ test('all nine audio loops and toolbox code ship in the allowlisted site build',
   }
   assert.equal(webSource('toolbox.js'),'front/web/toolbox.js');
   assert.equal(webSource('sound-private.mp3'),null);
+  for (const id of ['hush','pulse','water']) assert.equal(webSource('sound-'+id+'.mp3'),null);
 });
